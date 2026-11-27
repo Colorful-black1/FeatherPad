@@ -37,6 +37,84 @@ it('deduplicates physical roots, restores per-root tree state, reorders and remo
   expect(store.getSnapshot().roots).toEqual([second]);
 });
 
+it('tracks multi selection, range anchors and collapse pruning', async () => {
+  const first = entry('a.txt', 'a.txt');
+  const second = entry('b.txt', 'b.txt');
+  const folder = entry('folder', 'folder', 'directory');
+  const nested = entry('nested.txt', 'folder/nested.txt');
+  const store = new WorkspaceStore(async request => ({
+    ok: true,
+    value: {
+      items: request.ref.relativePath === '' ? [folder, first, second] : [nested],
+      nextCursor: null,
+    },
+  }));
+  store.setRoot({ grant, displayName: 'fixture-root' });
+  await flush();
+
+  store.select(first);
+  expect(store.getSnapshot()).toMatchObject({
+    selectedPath: 'a.txt', selectedPaths: ['a.txt'], selectionAnchorPath: 'a.txt',
+  });
+  store.toggleSelection(second);
+  expect(store.getSnapshot()).toMatchObject({
+    selectedPath: 'b.txt', selectedPaths: ['a.txt', 'b.txt'], selectionAnchorPath: 'b.txt',
+  });
+  store.toggleSelection(first);
+  expect(store.getSnapshot()).toMatchObject({
+    selectedPath: 'b.txt', selectedPaths: ['b.txt'], selectionAnchorPath: 'a.txt',
+  });
+  store.toggleSelection(second);
+  expect(store.getSnapshot()).toMatchObject({
+    selectedPath: null, selectedPaths: [], selectionAnchorPath: null,
+  });
+
+  store.toggleDirectory(folder);
+  await flush();
+  store.setSelection(['folder', 'folder/nested.txt', 'a.txt'], 'folder/nested.txt', 'folder/nested.txt');
+  store.collapseDirectory(folder);
+  expect(store.getSnapshot()).toMatchObject({
+    selectedPath: 'folder', selectedPaths: ['folder', 'a.txt'], selectionAnchorPath: 'folder',
+  });
+
+  store.toggleDirectory(folder);
+  await flush();
+  store.setSelection(['folder', 'folder/nested.txt', 'a.txt'], 'folder/nested.txt', 'folder/nested.txt');
+  store.toggleDirectory(folder);
+  expect(store.getSnapshot()).toMatchObject({
+    selectedPath: 'folder', selectedPaths: ['folder', 'a.txt'], selectionAnchorPath: 'folder',
+  });
+});
+
+it('restores multi selection and its anchor when switching roots', async () => {
+  const firstGrant = { grantId: 'first' as FileRef['grantId'], relativePath: '' } as FileRef;
+  const secondGrant = { grantId: 'second' as FileRef['grantId'], relativePath: '' } as FileRef;
+  const firstA = { ...entry('a.txt', 'a.txt'), ref: { grantId: firstGrant.grantId, relativePath: 'a.txt' } };
+  const firstB = { ...entry('b.txt', 'b.txt'), ref: { grantId: firstGrant.grantId, relativePath: 'b.txt' } };
+  const secondA = { ...entry('a.txt', 'a.txt'), ref: { grantId: secondGrant.grantId, relativePath: 'a.txt' } };
+  const store = new WorkspaceStore(async request => ({
+    ok: true,
+    value: {
+      items: request.ref.grantId === firstGrant.grantId ? [firstA, firstB] : [secondA],
+      nextCursor: null,
+    },
+  }));
+  store.setRoot({ grant: firstGrant, displayName: 'first' });
+  await flush();
+  store.setSelection(['a.txt', 'b.txt'], 'b.txt', 'a.txt');
+  store.addRoot({ grant: secondGrant, displayName: 'second' });
+  await flush();
+  store.select(secondA);
+  store.activateRoot(firstGrant.grantId);
+  expect(store.getSnapshot()).toMatchObject({
+    selectedPath: 'b.txt', selectedPaths: ['a.txt', 'b.txt'], selectionAnchorPath: 'a.txt',
+  });
+  store.activateRoot(secondGrant.grantId);
+  expect(store.getSnapshot()).toMatchObject({
+    selectedPath: 'a.txt', selectedPaths: ['a.txt'], selectionAnchorPath: 'a.txt',
+  });
+});
+
 it('keeps failed or uncertain trash entries and removes them only after a matching receipt', async () => {
   const source = entry('source.txt', 'source.txt');
   const items: DirectoryEntry[] = [source];

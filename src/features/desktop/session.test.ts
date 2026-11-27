@@ -64,6 +64,8 @@ function workspaceSnapshot(): WorkspaceSnapshot {
     records: {},
     expanded: {},
     selectedPath: null,
+    selectedPaths: [],
+    selectionAnchorPath: null,
     showHidden: false,
     rootError: null,
     filters: { include: [], exclude: [], respectGitignore: true, followDirectoryLinks: false },

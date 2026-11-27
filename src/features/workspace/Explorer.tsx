@@ -1,13 +1,16 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import type { DirectoryEntry, FileRef, RenamedDocument } from '../../shared/contracts/files';
+import type { DirectoryEntry, FileRef, RenamedDocument, TransferMode } from '../../shared/contracts/files';
 import { EntryInput } from './EntryInput';
 import { creationParent, findDirectoryEntry } from './file-actions';
 import { workspace, type WorkspaceSnapshot, type WorkspaceStore } from './store';
 import { FilterRules } from './FilterRules';
-import { beginWorkspacePointerDrag, canTransferEntry, consumeWorkspaceDragClick } from './drag-drop';
+import { acceptedTransferEntries, beginWorkspacePointerDrag, canTransferEntries, consumeWorkspaceDragClick } from './drag-drop';
 import { useFileTransfer } from './use-file-transfer';
+import { dragSourcesFor, selectionRange, visibleEntries } from './selection';
 import { ExplorerContextMenu, type ExplorerMenuTarget } from './ExplorerContextMenu';
 import { EntryIcon } from './FileIcon';
+
+type RequestTransfer = (sources: readonly DirectoryEntry[], target: FileRef, targetName: string, mode: TransferMode) => void;
 
 interface ExplorerProps {
   currentReference: FileRef | undefined;
@@ -39,6 +42,7 @@ interface DirectoryContentsProps {
   snapshot: WorkspaceSnapshot;
   currentReference: FileRef | undefined;
   onOpen: (reference: FileRef, intent?: 'preview' | 'pinned') => void;
+  requestTransfer: RequestTransfer;
   onRenamed?: ((documents: readonly RenamedDocument[]) => void) | undefined;
   editing: EditingEntry | null;
   beginEditing: (editing: EditingEntry) => void;
@@ -47,7 +51,7 @@ interface DirectoryContentsProps {
 }
 
 function EntryRow({
-  entry, depth, parentKey, snapshot, currentReference, onOpen, editing, beginEditing,
+  entry, depth, parentKey, snapshot, currentReference, onOpen, requestTransfer, editing, beginEditing,
   finishEditing, onRenamed, store,
 }: {
   entry: DirectoryEntry;
@@ -56,24 +60,37 @@ function EntryRow({
   snapshot: WorkspaceSnapshot;
   currentReference: FileRef | undefined;
   onOpen: (reference: FileRef, intent?: 'preview' | 'pinned') => void;
-  onRenamed?: ((documents: readonly RenamedDocument[]) => void) | undefined;
+  requestTransfer: RequestTransfer;
   editing: EditingEntry | null;
   beginEditing: (editing: EditingEntry) => void;
   finishEditing: (focusPath?: string) => void;
+  onRenamed?: ((documents: readonly RenamedDocument[]) => void) | undefined;
   store: WorkspaceStore;
 }) {
   const expandable = entry.kind === 'directory';
   const expanded = expandable && snapshot.expanded[entry.ref.relativePath] === true;
   const current = currentReference?.grantId === entry.ref.grantId
     && currentReference.relativePath === entry.ref.relativePath;
-  const selected = snapshot.selectedPath === entry.ref.relativePath;
+  const selected = snapshot.selectedPaths.includes(entry.ref.relativePath);
   const renaming = editing?.mode === 'rename'
     && editing.entry?.ref.relativePath === entry.ref.relativePath;
   const transferable = !['junction', 'symlink'].includes(entry.kind);
-  const transfer = useFileTransfer(store, onRenamed);
 
-  function activate() {
+  function activate(event: MouseEvent<HTMLButtonElement>) {
     if (consumeWorkspaceDragClick()) return;
+    const path = entry.ref.relativePath;
+    const additive = event.ctrlKey || event.metaKey;
+    if (event.shiftKey) {
+      const visiblePaths = visibleEntries(snapshot).map(item => item.ref.relativePath);
+      const anchor = snapshot.selectionAnchorPath;
+      const paths = selectionRange(visiblePaths, anchor, path, additive, snapshot.selectedPaths);
+      store.setSelection(paths, path, anchor && visiblePaths.includes(anchor) ? anchor : path);
+      return;
+    }
+    if (additive) {
+      store.toggleSelection(entry);
+      return;
+    }
     store.select(entry);
     if (expandable) store.toggleDirectory(entry);
     else onOpen(entry.ref, 'pinned');
@@ -152,14 +169,22 @@ function EntryRow({
       style={{ '--tree-depth': depth } as CSSProperties}
       onPointerDown={event => {
         if (!transferable || renaming) return;
-        beginWorkspacePointerDrag(event, entry, {
-          canDrop: target => canTransferEntry(entry, target),
-          onDrop: (target, targetName, mode) => transfer.request(entry, target, targetName, mode),
+        const sources = dragSourcesFor(snapshot, entry);
+        if (sources.length === 0) return;
+        beginWorkspacePointerDrag(event, sources, {
+          canDrop: target => canTransferEntries(sources, target),
+          onDrop: (target, targetName, mode) => {
+            const accepted = acceptedTransferEntries(sources, target);
+            if (accepted.length > 0) requestTransfer(accepted, target, targetName, mode);
+          },
         });
       }}
       data-drop-target={expandable ? true : undefined}
       onClick={activate}
-      onDoubleClick={() => { if (!expandable && !['junction', 'symlink'].includes(entry.kind)) onOpen(entry.ref, 'pinned'); }}
+      onDoubleClick={event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (!expandable && !['junction', 'symlink'].includes(entry.kind)) onOpen(entry.ref, 'pinned');
+      }}
       onKeyDown={navigate}
     >
       <span className={`tree-chevron ${expandable ? '' : 'tree-chevron-empty'}`} aria-hidden="true">{expanded ? '▾' : '▸'}</span>
@@ -168,7 +193,6 @@ function EntryRow({
       {entry.isReadOnly && <span className="tree-badge">只读</span>}
       {(entry.kind === 'junction' || entry.kind === 'symlink') && <span className="tree-badge">链接</span>}
     </button>}
-    {transfer.view}
     {expanded && <DirectoryContents
       reference={entry.ref}
       depth={depth + 1}
@@ -176,6 +200,7 @@ function EntryRow({
       snapshot={snapshot}
       currentReference={currentReference}
       onOpen={onOpen}
+      requestTransfer={requestTransfer}
       onRenamed={onRenamed}
       editing={editing}
       beginEditing={beginEditing}
@@ -186,7 +211,7 @@ function EntryRow({
 }
 
 function DirectoryContents({
-  reference, depth, parentKey, snapshot, currentReference, onOpen, editing, beginEditing,
+  reference, depth, parentKey, snapshot, currentReference, onOpen, requestTransfer, editing, beginEditing,
   finishEditing, onRenamed, store,
 }: DirectoryContentsProps) {
   const record = snapshot.records[reference.relativePath];
@@ -207,6 +232,7 @@ function DirectoryContents({
         snapshot={snapshot}
         currentReference={currentReference}
         onOpen={onOpen}
+        requestTransfer={requestTransfer}
         onRenamed={onRenamed}
         editing={editing}
         beginEditing={beginEditing}
@@ -357,7 +383,7 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
     event.preventDefault(); event.stopPropagation();
     const path = row?.dataset.treeKey ?? null;
     const entry = path ? findDirectoryEntry(snapshot, path) : null;
-    if (entry) store.select(entry);
+    if (entry && !snapshot.selectedPaths.includes(entry.ref.relativePath)) store.select(entry);
     const origin = row ?? event.target.closest<HTMLElement>('.tree-root-label') ?? event.currentTarget;
     const bounds = origin.getBoundingClientRect();
     let x = bounds.left + 12;
@@ -451,7 +477,7 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
         <summary>⚠ 文件夹暂不可用</summary><p>{snapshot.rootError}</p>
         <button type="button" className="plain-button" onClick={() => store.refresh()}>重新读取</button>
       </details> : null}
-      <div className="tree" role="tree" aria-label={`${root.displayName} 文件树`} data-workspace-tree hidden={rootCollapsed}>
+      <div className="tree" role="tree" aria-label={`${root.displayName} 文件树`} aria-multiselectable="true" data-workspace-tree hidden={rootCollapsed}>
         <DirectoryContents
           reference={root.grant}
           depth={0}
@@ -459,6 +485,7 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
           snapshot={snapshot}
           currentReference={currentReference}
           onOpen={onOpen}
+          requestTransfer={transfer.request}
           onRenamed={onRenamed}
           editing={editing}
           beginEditing={beginEditing}

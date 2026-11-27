@@ -26,7 +26,7 @@ export function RootList({ busy, workspaceFile, onAdd, onRemove, onOpenFile, onS
     const source = findDirectoryEntry(snapshot, payload.relativePath);
     if (!source || source.ref.grantId !== payload.grantId || source.revision !== payload.revision) return;
     const mode = transferMode(event.ctrlKey);
-    fileTransfer.request(source, root.grant, root.displayPath ?? root.displayName, mode);
+    fileTransfer.request([source], root.grant, root.displayPath ?? root.displayName, mode);
   }
   return <section className="workspace-roots" aria-label="工作区根">
     <div className="explorer-heading"><h2 className="visually-hidden">工作区文件夹</h2>

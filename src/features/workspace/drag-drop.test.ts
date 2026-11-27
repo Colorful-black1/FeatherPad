@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { DirectoryEntry, FileRef } from '../../shared/contracts/files';
-import { canTransferEntry, dragPayload, parseDragPayload, transferConfirmation, transferMode } from './drag-drop';
+import {
+  acceptedTransferEntries, canTransferEntries, canTransferEntry, dragPayload, parseDragPayload, transferConfirmation,
+  transferConfirmationFor, transferGhostLabel, transferMode,
+} from './drag-drop';
 
 const entry: DirectoryEntry = {
   id: 'source',
@@ -43,11 +46,36 @@ describe('workspace pointer drag targets', () => {
       kind: 'directory',
     };
     expect(canTransferEntry(directory, target('folder/child'))).toBe(false);
+    expect(canTransferEntry(directory, target('folder/child', 'other-grant'))).toBe(true);
     expect(canTransferEntry(directory, target('other'))).toBe(true);
   });
 
   it('rejects links and accepts an empty-path root in another workspace root', () => {
     expect(canTransferEntry({ ...entry, kind: 'symlink' }, target('target'))).toBe(false);
     expect(canTransferEntry(entry, target('', 'other-grant'))).toBe(true);
+  });
+
+  it('accepts a multi-selection when at least one item can move and blocks targets inside selected folders', () => {
+    const sibling = { ...entry, id: 'sibling', ref: { ...entry.ref, relativePath: 'other/sibling.txt' }, name: 'sibling.txt' };
+    expect(canTransferEntries([entry, sibling], target('target'))).toBe(true);
+    expect(canTransferEntries([entry], target('folder'))).toBe(false);
+    expect(canTransferEntries([entry, sibling], target('folder'))).toBe(true);
+    expect(acceptedTransferEntries([entry, sibling], target('folder')).map(item => item.ref.relativePath))
+      .toEqual(['other/sibling.txt']);
+
+    const directory: DirectoryEntry = {
+      ...entry, ref: { ...entry.ref, relativePath: 'folder' }, name: 'folder', kind: 'directory',
+    };
+    expect(canTransferEntries([directory], target('folder/child'))).toBe(false);
+    expect(canTransferEntries([directory, sibling], target('other'))).toBe(true);
+    expect(canTransferEntries([], target('target'))).toBe(false);
+  });
+
+  it('labels single and multiple drags and uses the multi confirmation', () => {
+    const sibling = { ...entry, id: 'sibling', ref: { ...entry.ref, relativePath: 'sibling.txt' }, name: 'sibling.txt' };
+    expect(transferGhostLabel([entry], false)).toBe('source.txt');
+    expect(transferGhostLabel([entry, sibling], true)).toBe('复制 2 个项目');
+    expect(transferConfirmationFor([entry], 'target', 'move')).toContain('source.txt');
+    expect(transferConfirmationFor([entry, sibling], 'target', 'copy')).toContain('2 个项目');
   });
 });

@@ -449,6 +449,8 @@ body.workspace-entry-dragging * { cursor: grabbing !important; }
 .file-operation-dialog h2 { margin: 0 0 var(--space-4); font-size: 18px; }
 .file-operation-dialog dt { color: var(--text-secondary); margin-top: var(--space-2); }
 .file-operation-dialog dd { margin: var(--space-1) 0; overflow-wrap: anywhere; }
+.transfer-source-list { margin: var(--space-1) 0; padding-left: 1.25rem; max-height: 10rem; overflow: auto; }
+.transfer-source-list li { overflow-wrap: anywhere; }
 .file-operation-dialog footer { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
 .find-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .find-row + .find-row { margin-top: var(--space-2); }

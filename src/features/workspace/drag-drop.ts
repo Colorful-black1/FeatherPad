@@ -41,13 +41,40 @@ export function transferConfirmation(source: DirectoryEntry, targetName: string,
     : `将“${source.name}”移动到“${targetName}”？目标已存在时不会覆盖。`;
 }
 
+export function transferConfirmationFor(sources: readonly DirectoryEntry[], targetName: string, mode: TransferMode) {
+  if (sources.length === 1) return transferConfirmation(sources[0]!, targetName, mode);
+  const verb = mode === 'copy' ? '复制' : '移动';
+  return `将 ${sources.length} 个项目${verb}到“${targetName}”？目标已存在时不会覆盖。`;
+}
+
+export function transferGhostLabel(sources: readonly DirectoryEntry[], copyRequested: boolean): string {
+  if (sources.length === 0) return '';
+  const label = sources.length === 1 ? sources[0]!.name : `${sources.length} 个项目`;
+  return copyRequested ? `复制 ${label}` : label;
+}
+
 /** A drop onto the current parent is a no-op for moves and a name conflict for copies. */
 export function canTransferEntry(source: DirectoryEntry, target: FileRef): boolean {
   if (source.kind === 'junction' || source.kind === 'symlink') return false;
-  if (target.relativePath === source.ref.relativePath) return false;
-  if (target.relativePath.startsWith(`${source.ref.relativePath}/`)) return false;
+  if (target.grantId === source.ref.grantId) {
+    if (target.relativePath === source.ref.relativePath) return false;
+    if (target.relativePath.startsWith(`${source.ref.relativePath}/`)) return false;
+  }
   const parentPath = source.ref.relativePath.split('/').slice(0, -1).join('/');
   return target.grantId !== source.ref.grantId || target.relativePath !== parentPath;
+}
+
+export function acceptedTransferEntries(sources: readonly DirectoryEntry[], target: FileRef): DirectoryEntry[] {
+  return sources.filter(source => canTransferEntry(source, target));
+}
+
+export function canTransferEntries(sources: readonly DirectoryEntry[], target: FileRef): boolean {
+  if (sources.length === 0) return false;
+  const blocked = sources.some(source => source.kind === 'directory'
+    && source.ref.grantId === target.grantId
+    && (target.relativePath === source.ref.relativePath
+      || target.relativePath.startsWith(`${source.ref.relativePath}/`)));
+  return !blocked && acceptedTransferEntries(sources, target).length > 0;
 }
 
 interface WorkspaceDropTarget {
@@ -96,10 +123,10 @@ function clearDropHighlight(target: HTMLElement | null) {
  */
 export function beginWorkspacePointerDrag(
   event: ReactPointerEvent<HTMLElement>,
-  entry: DirectoryEntry,
+  sources: readonly DirectoryEntry[],
   options: PointerDragOptions,
 ) {
-  if (event.button !== 0 || !event.isPrimary) return;
+  if (event.button !== 0 || !event.isPrimary || sources.length === 0) return;
   const origin = event.currentTarget;
   const scroller = origin.closest<HTMLElement>('.explorer-scroll');
   const startX = event.clientX;
@@ -151,7 +178,7 @@ export function beginWorkspacePointerDrag(
     ghost = document.createElement('div');
     ghost.className = 'tree-drag-ghost';
     ghost.setAttribute('aria-hidden', 'true');
-    ghost.textContent = entry.name;
+    ghost.textContent = transferGhostLabel(sources, false);
     document.body.append(ghost);
     frame = requestAnimationFrame(tick);
   }
@@ -165,7 +192,7 @@ export function beginWorkspacePointerDrag(
     }
     if (ghost) {
       ghost.style.transform = `translate(${x + 14}px, ${y + 12}px)`;
-      const label = pointerEvent.ctrlKey ? `复制 ${entry.name}` : entry.name;
+      const label = transferGhostLabel(sources, pointerEvent.ctrlKey);
       if (ghost.textContent !== label) ghost.textContent = label;
     }
     updateHighlight();

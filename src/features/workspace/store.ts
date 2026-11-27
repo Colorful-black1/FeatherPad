@@ -28,6 +28,8 @@ export interface WorkspaceSnapshot {
   records: Readonly<Record<string, DirectoryRecord>>;
   expanded: Readonly<Record<string, true>>;
   selectedPath: string | null;
+  selectedPaths: readonly string[];
+  selectionAnchorPath: string | null;
   showHidden: boolean;
   rootError: string | null;
   filters: WorkspaceFilters;
@@ -92,6 +94,7 @@ const isAtOrBelow = (candidate: string, parent: string) =>
 
 const initialSnapshot = (): WorkspaceSnapshot => ({
   root: null, roots: [], records: { '': emptyRecord() }, expanded: {}, selectedPath: null,
+  selectedPaths: [], selectionAnchorPath: null,
   showHidden: false, rootError: null, filters: { ...defaultWorkspaceFilters },
   sort: { ...defaultWorkspaceSort },
   syncStatus: { kind: 'ready', message: null },
@@ -113,6 +116,8 @@ export class WorkspaceStore {
   private readonly rootStates = new Map<string, WorkspaceSnapshot>();
   private showHidden = false;
   private selectedPath: string | null = null;
+  private selectedPaths: string[] = [];
+  private selectionAnchorPath: string | null = null;
   private locateVersion = 0;
   private expandVersion = 0;
   private rootError: string | null = null;
@@ -196,7 +201,10 @@ export class WorkspaceStore {
         ...record, items: [...record.items].sort(this.compare), loading: false,
       });
       for (const path of Object.keys(previous.expanded)) this.expanded.add(path);
-      this.selectedPath = previous.selectedPath; this.rootError = previous.rootError;
+      this.selectedPath = previous.selectedPath;
+      this.selectedPaths = [...previous.selectedPaths];
+      this.selectionAnchorPath = previous.selectionAnchorPath;
+      this.rootError = previous.rootError;
       this.publish();
     }
     if (!this.records.get('')?.loaded) void this.load(root.grant, false);
@@ -209,6 +217,8 @@ export class WorkspaceStore {
     this.expanded.clear();
     this.requestVersions.clear();
     this.selectedPath = null;
+    this.selectedPaths = [];
+    this.selectionAnchorPath = null;
     this.rootError = null;
     this.records.set('', emptyRecord());
     this.publish();
@@ -229,6 +239,8 @@ export class WorkspaceStore {
     this.expanded.clear();
     this.requestVersions.clear();
     this.selectedPath = null;
+    this.selectedPaths = [];
+    this.selectionAnchorPath = null;
     this.rootError = null;
     this.records.set('', emptyRecord());
     this.publish();
@@ -257,16 +269,41 @@ export class WorkspaceStore {
   }
 
   select(entry: DirectoryEntry) {
-    this.selectedPath = entry.ref.relativePath;
+    this.setSelection([entry.ref.relativePath], entry.ref.relativePath, entry.ref.relativePath);
+  }
+
+  toggleSelection(entry: DirectoryEntry) {
+    const path = entry.ref.relativePath;
+    if (this.selectedPaths.includes(path)) {
+      const paths = this.selectedPaths.filter(candidate => candidate !== path);
+      const primary = this.selectedPath === path ? (paths.at(-1) ?? null) : this.selectedPath;
+      this.setSelection(paths, primary, paths.length > 0 ? path : null);
+      return;
+    }
+    this.setSelection([...this.selectedPaths, path], path, path);
+  }
+
+  setSelection(paths: readonly string[], primary: string | null = null, anchor: string | null = null) {
+    const unique = [...new Set(paths.filter(path => path.length > 0))];
+    const active = primary && unique.includes(primary) ? primary : (unique.at(-1) ?? null);
+    const nextAnchor = anchor && anchor.length > 0 ? anchor : null;
+    if (this.selectedPath === active
+      && this.selectionAnchorPath === nextAnchor
+      && this.selectedPaths.length === unique.length
+      && this.selectedPaths.every((path, index) => path === unique[index])) return;
+    this.selectedPath = active;
+    this.selectedPaths = unique;
+    this.selectionAnchorPath = nextAnchor;
     this.publish();
   }
 
   toggleDirectory(entry: DirectoryEntry) {
     if (entry.kind !== 'directory') return;
     const key = entry.ref.relativePath;
-    this.selectedPath = key;
-    if (this.expanded.has(key)) this.expanded.delete(key);
-    else {
+    if (this.expanded.has(key)) {
+      this.expanded.delete(key);
+      this.pruneSelectionForCollapse(key);
+    } else {
       this.expanded.add(key);
       const record = this.records.get(key);
       if (!record?.loaded && !record?.loading) void this.load(entry.ref, false);
@@ -275,7 +312,27 @@ export class WorkspaceStore {
   }
 
   collapseDirectory(entry: DirectoryEntry) {
-    if (this.expanded.delete(entry.ref.relativePath)) this.publish();
+    if (!this.expanded.delete(entry.ref.relativePath)) return;
+    this.pruneSelectionForCollapse(entry.ref.relativePath);
+    this.publish();
+  }
+
+  private pruneSelectionForCollapse(collapsedPath: string | null) {
+    const hidden = (candidate: string) => collapsedPath === null
+      ? candidate.includes('/')
+      : candidate.startsWith(`${collapsedPath}/`);
+    const next = this.selectedPaths.filter(path => !hidden(path));
+    if (next.length === this.selectedPaths.length) return;
+    const primaryHidden = this.selectedPath !== null && hidden(this.selectedPath);
+    const anchorHidden = this.selectionAnchorPath !== null && hidden(this.selectionAnchorPath);
+    let primary = this.selectedPath;
+    if (primaryHidden) {
+      primary = collapsedPath && collapsedPath.length > 0 ? collapsedPath : (next.at(-1) ?? null);
+      if (primary && !next.includes(primary)) next.push(primary);
+    }
+    this.selectedPaths = next;
+    this.selectedPath = primary;
+    if (anchorHidden) this.selectionAnchorPath = collapsedPath && collapsedPath.length > 0 ? collapsedPath : null;
   }
 
   async expandAll(): Promise<void> {
@@ -312,6 +369,7 @@ export class WorkspaceStore {
     this.expandVersion++;
     if (this.expanded.size === 0) return;
     this.expanded.clear();
+    this.pruneSelectionForCollapse(null);
     this.publish();
   }
 
@@ -382,6 +440,8 @@ export class WorkspaceStore {
     });
     if (parent.relativePath) this.expanded.add(parent.relativePath);
     this.selectedPath = result.value.ref.relativePath;
+    this.selectedPaths = [result.value.ref.relativePath];
+    this.selectionAnchorPath = result.value.ref.relativePath;
     this.rootError = null;
     this.publish();
     await this.refreshAfterMutation(parent, result.value.name);
@@ -444,7 +504,9 @@ export class WorkspaceStore {
     for (const path of this.expanded) remappedExpanded.add(remap(path) ?? path);
     this.expanded.clear();
     for (const path of remappedExpanded) this.expanded.add(path);
+    this.selectedPaths = [...new Set(this.selectedPaths.map(path => remap(path) ?? path))];
     if (this.selectedPath) this.selectedPath = remap(this.selectedPath) ?? this.selectedPath;
+    if (this.selectionAnchorPath) this.selectionAnchorPath = remap(this.selectionAnchorPath) ?? this.selectionAnchorPath;
     this.rootError = null;
     this.publish();
     await this.refreshAfterMutation(
@@ -509,7 +571,16 @@ export class WorkspaceStore {
     const parent = this.records.get(parentPath);
     if (parent) this.records.set(parentPath, { ...parent, items: parent.items.filter(item => item.ref.relativePath !== path),
       loading: false, nextCursor: null });
-    if (this.selectedPath && isAtOrBelow(this.selectedPath, path)) this.selectedPath = parentPath || null;
+    this.selectedPaths = this.selectedPaths.filter(candidate => !isAtOrBelow(candidate, path));
+    if (this.selectedPath && isAtOrBelow(this.selectedPath, path)) {
+      this.selectedPath = this.selectedPaths.at(-1) ?? (parentPath || null);
+      if (this.selectedPath && !this.selectedPaths.includes(this.selectedPath)) {
+        this.selectedPaths = [this.selectedPath];
+      }
+    }
+    if (this.selectionAnchorPath && isAtOrBelow(this.selectionAnchorPath, path)) {
+      this.selectionAnchorPath = this.selectedPath ?? (parentPath || null);
+    }
     this.publish();
     const reference = { grantId: request.ref.grantId, relativePath: parentPath };
     await this.load(reference, false);
@@ -536,9 +607,14 @@ export class WorkspaceStore {
     const sourceParent = { grantId: entry.ref.grantId, relativePath: sourceParentPath };
     const destinationParent = { grantId: result.value.entry.ref.grantId,
       relativePath: result.value.entry.ref.relativePath.split('/').slice(0, -1).join('/') };
+    const wasSelected = this.selectedPaths.includes(entry.ref.relativePath);
     if (mode === 'move') {
       this.applyTransferRemap(entry, result.value.entry);
-      this.selectedPath = result.value.entry.ref.relativePath;
+      if (!wasSelected) {
+        this.selectedPaths = [result.value.entry.ref.relativePath];
+        this.selectedPath = result.value.entry.ref.relativePath;
+        this.selectionAnchorPath = result.value.entry.ref.relativePath;
+      }
     } else {
       const record = this.records.get(destinationParent.relativePath) ?? emptyRecord();
       if (destinationParent.grantId === this.root?.grant.grantId) {
@@ -551,7 +627,9 @@ export class WorkspaceStore {
           error: null,
         });
       }
+      this.selectedPaths = [result.value.entry.ref.relativePath];
       this.selectedPath = result.value.entry.ref.relativePath;
+      this.selectionAnchorPath = result.value.entry.ref.relativePath;
     }
     this.rootError = null;
     this.publish();
@@ -587,7 +665,9 @@ export class WorkspaceStore {
     for (const path of this.expanded) expanded.add(remap(path) ?? path);
     this.expanded.clear();
     for (const path of expanded) this.expanded.add(path);
+    this.selectedPaths = [...new Set(this.selectedPaths.map(path => remap(path) ?? path))];
     if (this.selectedPath) this.selectedPath = remap(this.selectedPath) ?? this.selectedPath;
+    if (this.selectionAnchorPath) this.selectionAnchorPath = remap(this.selectionAnchorPath) ?? this.selectionAnchorPath;
   }
 
   async locate(reference: FileRef): Promise<boolean> {
@@ -617,6 +697,8 @@ export class WorkspaceStore {
       }
       if (index === segments.length - 1) {
         this.selectedPath = entry.ref.relativePath;
+        this.selectedPaths = [entry.ref.relativePath];
+        this.selectionAnchorPath = entry.ref.relativePath;
         this.rootError = null;
         this.publish();
         return true;
@@ -715,6 +797,8 @@ export class WorkspaceStore {
       records: Object.fromEntries(this.records),
       expanded: Object.fromEntries([...this.expanded].map(key => [key, true])),
       selectedPath: this.selectedPath,
+      selectedPaths: [...this.selectedPaths],
+      selectionAnchorPath: this.selectionAnchorPath,
       showHidden: this.showHidden,
       rootError: this.rootError,
       filters: this.filters,

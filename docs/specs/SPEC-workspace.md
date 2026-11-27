@@ -18,6 +18,8 @@ M2：F-WORK-002、F-WORK-006、F-WORK-008、F-WORK-009、F-WORK-010、F-WORK-011
 
 **2026-11-19 文件树拖动实现：** Tauri在Windows上默认启用原生文件投放处理，会替代WebView2的HTML5拖放，导致页面内拖拽在真实窗口不触发。文件树内部移动因此改用指针事件：移动超过阈值才进入拖动，悬停文件夹行或根节点行高亮落点，松开后复用现有移动/复制确认与revision校验；Ctrl拖放为复制。系统文件拖入仍走Tauri原生事件，不关闭`dragDropEnabled`。
 
+**2026-11-27 多选与多源拖动：** `WorkspaceSnapshot`保留`selectedPath`作为主选中项，并新增`selectedPaths`与`selectionAnchorPath`；Ctrl+单击切换选中，Shift+单击按当前可见行（展开目录、排序和已加载分页）从锚点选择范围，Ctrl+Shift+单击并入范围。普通单击仍单选并打开文件或展开目录，多选行使用`aria-selected`，树声明`aria-multiselectable`。拖动已选行携带全部选中项，拖动未选行只携带该项；传输前过滤链接、重复路径和已被选中父目录包含的子项，禁止落入任一选中目录自身或后代。移动只弹一次确认，复用单文件`transferEntry`逐项执行并聚合已打开文档路径映射；不新增IPC，不宣称原子性，失败项逐条保留可见，已移动项不回滚。复制沿用Ctrl拖动，成功后选中副本。重命名、移动、回收和定位会重映射或清理多选状态；折叠目录会移除其不可见后代的选中。批量重命名、批量回收和键盘范围选择不在本切片。
+
 ## 契约、项目结构与风格
 
 跨进程线协议唯一来源是 [CONTRACTS](../CONTRACTS.md)：snake_case命令、grant/FileRef、ResultEnvelope及规范AppError.code。本文camelCase方法/类型是模块内部语义示例；域错误名写入`details.reason`并映射至规范code（无效配置/限额→INVALID_INPUT，根不可达→NOT_FOUND或PERMISSION_DENIED，越根→OUT_OF_SCOPE，循环→INVALID_INPUT）。UI每页最多请求500条，不改变线协议最大1000的限制。
