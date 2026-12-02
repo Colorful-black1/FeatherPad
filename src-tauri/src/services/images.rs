@@ -52,6 +52,7 @@ impl FileService {
             preferred,
         )?;
         self.documents.mark_fragment(&id);
+        self.documents.clear_unsupported(&id);
         self.documents.set_encoding(&id, "binary");
         Ok(Some(OpenDocument {
             document_id: id,

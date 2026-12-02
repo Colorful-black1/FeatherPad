@@ -175,6 +175,20 @@ describe('SessionCoordinator', () => {
     expect(restored.sources.get(id)?.format.encoding).toBe('gbk');
   });
 
+  it('does not persist a binary encoding override for unsupported placeholders', async () => {
+    const id = crypto.randomUUID() as DocumentId;
+    const base = clean(id, 'book.xlsx');
+    const source: OpenDocument = { ...base, mode: 'unsupported-readonly',
+      format: { encoding: 'binary', bom: 'none', lineEnding: 'lf' }, content: { kind: 'unsupported' } };
+    const h = fixture();
+    h.registry.openDocument(source);
+    await h.coordinator.flush();
+    const view = h.save.mock.calls[0]![0].windows[0]!.views[0]!;
+    expect(view).toMatchObject({ openMode: 'normal', fileRef: base.ref });
+    expect(view.encodingOverride).toBeUndefined();
+    h.coordinator.stop();
+  });
+
   it('restores verified receipt tabs, order, active view, cursor and scroll', () => {
     const h = fixture();
     const first = crypto.randomUUID() as DocumentId;

@@ -84,6 +84,7 @@ export interface ResourceImage {
 }
 export type OpenDocument = OpenDocumentBase & (
   | { mode: 'image-readonly'; content: { kind: 'image'; image: ResourceImage } }
+  | { mode: 'unsupported-readonly'; content: { kind: 'unsupported' } }
   | {
     mode: 'normal' | 'degraded';
     content: {

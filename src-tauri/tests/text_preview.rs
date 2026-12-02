@@ -28,16 +28,19 @@ fn fixture(bytes: &[u8]) -> (FileService, featherpad_lib::models::FileRef, PathB
 }
 
 #[test]
-fn binary_requires_explicit_preview_and_all_save_entries_reject_it() {
+fn binary_opens_placeholder_and_explicit_preview_remains_read_only() {
     let bytes = b"text\0binary\xff";
     let (mut files, reference, path) = fixture(bytes);
-    assert_eq!(
-        files.open_document(reference.clone()).unwrap_err().code,
-        ErrorCode::EncodingRequired
-    );
+    let placeholder = files.open_document(reference.clone()).unwrap();
+    assert_eq!(placeholder.mode, "unsupported-readonly");
+    assert!(matches!(
+        placeholder.content,
+        OpenDocumentContent::Unsupported
+    ));
     let opened = files
         .open_document_with_mode(reference.clone(), OpenRequestMode::TextPreview)
         .unwrap();
+    assert_eq!(opened.document_id, placeholder.document_id);
     assert_eq!(opened.mode, "text-preview");
     assert!(
         matches!(&opened.content, OpenDocumentContent::Head { text, truncated: false, .. } if text == "text␀binary�")
@@ -177,9 +180,8 @@ fn reload_and_aliases_preserve_preview_identity_and_never_upgrade_to_writable() 
         ErrorCode::ReadOnly
     );
     assert!(files.release_document(&opened.document_id).unwrap());
-    assert_eq!(
-        files.open_document(reference).unwrap_err().code,
-        ErrorCode::IsBinary
-    );
+    let reopened = files.open_document(reference).unwrap();
+    assert_eq!(reopened.mode, "unsupported-readonly");
+    assert!(matches!(reopened.content, OpenDocumentContent::Unsupported));
     assert_eq!(fs::read(path).unwrap(), b"replacement\0bytes");
 }

@@ -8,6 +8,10 @@ use std::os::windows::fs::symlink_file;
 use std::{fs, path::PathBuf};
 
 fn open_bytes(bytes: &[u8]) -> (FileService, featherpad_lib::models::FileRef) {
+    open_named_bytes("中文 fixture.txt", bytes)
+}
+
+fn open_named_bytes(name: &str, bytes: &[u8]) -> (FileService, featherpad_lib::models::FileRef) {
     let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -15,7 +19,7 @@ fn open_bytes(bytes: &[u8]) -> (FileService, featherpad_lib::models::FileRef) {
         .join("T003")
         .join(uuid::Uuid::new_v4().to_string());
     fs::create_dir_all(&directory).unwrap();
-    let path = directory.join("中文 fixture.txt");
+    let path = directory.join(name);
     fs::write(&path, bytes).unwrap();
     let mut service = FileService::default();
     let reference = service
@@ -90,16 +94,99 @@ fn reads_utf8_bom_and_keeps_each_original_newline_and_document_identity() {
 }
 
 #[test]
-fn rejects_non_utf8_and_binary_without_lossy_decoding() {
+fn rejects_non_utf8_and_lossy_encoding_but_opens_binary_as_unsupported_placeholder() {
     for (bytes, expected) in [
         (vec![0x81, 0x40], ErrorCode::EncodingRequired),
+        (
+            vec![0xC4, 0xE3, 0xBA, 0xC3, 0x0A],
+            ErrorCode::EncodingRequired,
+        ),
         (vec![0xff, 0xfe, 0, 0xd8], ErrorCode::LossyEncoding),
         (vec![0xff, 0xfe, 65], ErrorCode::LossyEncoding),
-        (vec![b'a', 0, b'b'], ErrorCode::IsBinary),
     ] {
         let (mut service, reference) = open_bytes(&bytes);
         assert_eq!(service.open_document(reference).unwrap_err().code, expected);
     }
+
+    let (mut service, reference) = open_bytes(&[b'a', 0, b'b', 1, b'c', 2]);
+    let opened = service.open_document(reference.clone()).unwrap();
+    assert_eq!(opened.mode, "unsupported-readonly");
+    assert!(matches!(opened.content, OpenDocumentContent::Unsupported));
+    assert_eq!(opened.format.encoding, "binary");
+    assert_eq!(
+        service.open_document(reference).unwrap().document_id,
+        opened.document_id
+    );
+
+    let (mut service, reference) = open_bytes(b"H\0e\0l\0l\0o\0");
+    assert_eq!(
+        service.open_document(reference).unwrap_err().code,
+        ErrorCode::EncodingRequired
+    );
+}
+
+#[test]
+fn known_binary_containers_open_as_readonly_placeholders() {
+    for (name, bytes) in [
+        ("表格.xlsx", b"PK\x03\x04\x14\x00\x06\x00".as_slice()),
+        ("合同.pdf", b"%PDF-1.7\n1 0 obj\n<<>>\n".as_slice()),
+        (
+            "老表格.xls",
+            b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1\x00\x00".as_slice(),
+        ),
+    ] {
+        let (mut service, reference) = open_named_bytes(name, bytes);
+        let opened = service.open_document(reference).unwrap();
+        assert_eq!(opened.mode, "unsupported-readonly", "{name}");
+        assert!(matches!(opened.content, OpenDocumentContent::Unsupported));
+        assert_eq!(
+            serde_json::to_value(&opened.content)
+                .unwrap()
+                .get("kind")
+                .and_then(|value| value.as_str()),
+            Some("unsupported")
+        );
+        assert_eq!(
+            service
+                .stat_document(&opened.document_id)
+                .unwrap()
+                .size_bytes,
+            bytes.len() as u64
+        );
+    }
+}
+
+#[test]
+fn unsupported_placeholder_reloads_and_reopens_without_text() {
+    let (mut service, reference) = open_named_bytes("报表.pdf", b"%PDF-1.7\nfirst\n");
+    let opened = service.open_document(reference.clone()).unwrap();
+    let path = service
+        .document_lease(&opened.document_id)
+        .unwrap()
+        .path
+        .clone();
+    fs::write(&path, b"%PDF-1.7\nsecond\n").unwrap();
+    let revision = service
+        .stat_document(&opened.document_id)
+        .unwrap()
+        .disk_revision;
+    let loaded = service
+        .reload_document(&opened.document_id, &revision)
+        .unwrap();
+    assert_eq!(loaded.document_id, opened.document_id);
+    assert_eq!(loaded.mode, "unsupported-readonly");
+    assert!(matches!(loaded.content, OpenDocumentContent::Unsupported));
+    assert_eq!(
+        service
+            .stat_document(&opened.document_id)
+            .unwrap()
+            .disk_revision,
+        revision
+    );
+    assert_eq!(
+        service.open_document(reference).unwrap().document_id,
+        opened.document_id
+    );
 }
 
 #[test]

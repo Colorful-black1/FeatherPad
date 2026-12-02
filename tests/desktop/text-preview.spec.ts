@@ -13,7 +13,7 @@ import type { FileMetadata, ResultEnvelope, SessionManifest } from '../../src/sh
 const runFile = promisify(execFile);
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
-test('real Release text previews preserve binary bytes, reject every write and recognize lossless UTF16', async () => {
+test('real Release opens binary placeholders, rejects every write and recognizes lossless UTF16', async () => {
   test.setTimeout(180_000);
   const project = process.cwd();
   const executable = path.join(project, 'src-tauri/target/release/featherpad.exe');
@@ -107,32 +107,25 @@ test('real Release text previews preserve binary bytes, reject every write and r
     let app = await launch();
     await app.page.getByRole('button', { name: '打开文件', exact: true }).click();
     await app.chooser.select('open', source);
-    await expect(app.page.getByRole('button', { name: '只读试开所选文件 1', exact: true })).toBeVisible();
-    await expect(app.page.getByRole('tab')).toHaveCount(0);
-    await app.page.getByRole('button', { name: '只读试开所选文件 1', exact: true }).click();
-    const displayed = 'a␀�<script>window.previewExecuted=true</script>';
-    await expect(app.page.locator('.cm-content')).toHaveText(displayed);
-    await expect(app.page.locator('.cm-content')).toHaveAttribute('contenteditable', 'false');
-    await expect(app.page.getByText(/已完整显示文件的只读文本解释/)).toBeVisible();
-    await app.page.locator('.cm-content').focus();
-    await app.page.keyboard.type('cannot edit');
-    await app.page.keyboard.press('Control+s');
-    await expect(app.page.locator('.cm-content')).toHaveText(displayed);
-    for (const name of ['保存', '另存为', '保存副本']) await expect(app.page.getByRole('button', { name, exact: true })).toBeDisabled();
-    const id = (await app.page.getByRole('tab').getAttribute('id'))!.slice(4);
+    await expect(app.page.locator('.unsupported-file-view')).toBeVisible();
+    await expect(app.page.getByRole('heading', { name: '不支持此类文件类型', exact: true })).toBeVisible();
+    await expect(app.page.locator('dialog.notice-dialog')).toHaveCount(0);
+    await expect(app.page.locator('.preview-choice')).toHaveCount(0);
+    await expect(app.page.locator('.cm-content')).toHaveCount(0);
+    const id = (await app.page.getByRole('tab', { name: '试开😀.html', exact: true }).getAttribute('id'))!.slice(4);
     await denyWrites(app.page, id);
+    await expect(app.page.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
     expect(await app.page.evaluate(() => Reflect.get(window, 'previewExecuted'))).toBeUndefined();
-    await app.page.screenshot({ path: path.join(evidence, 'binary-readonly.png') });
+    await app.page.screenshot({ path: path.join(evidence, 'binary-placeholder.png') });
 
     await (await menuItem(app.page, '打开文件夹')).click();
     await app.chooser.select('open-folder', root);
     await app.page.getByRole('treeitem', { name: '大型二进制.bin', exact: true }).click();
-    await app.page.getByRole('button', { name: '只读试开所选文件 1', exact: true }).click();
-    await expect(app.page.locator('.cm-content')).toHaveAttribute('contenteditable', 'false');
-    await expect(app.page.getByText('已试读 1,048,576 / 20,971,520 字节，内容已截断。', { exact: true })).toBeVisible();
+    await expect(app.page.locator('.unsupported-file-view')).toBeVisible();
+    await expect(app.page.locator('.cm-content')).toHaveCount(0);
     const largeId = (await app.page.getByRole('tab', { name: '大型二进制.bin', exact: true }).getAttribute('id'))!.slice(4);
     await denyWrites(app.page, largeId);
-    await app.page.screenshot({ path: path.join(evidence, 'binary-bounded-preview.png') });
+    await app.page.screenshot({ path: path.join(evidence, 'large-binary-placeholder.png') });
 
     await expect(app.page.getByRole('button', { name: '打开文件', exact: true })).toBeEnabled();
     await app.page.getByRole('treeitem', { name: '真实UTF16.txt', exact: true }).click();
@@ -140,27 +133,25 @@ test('real Release text previews preserve binary bytes, reject every write and r
     await expect(app.page.locator('.cm-content')).toHaveAttribute('contenteditable', 'true');
     await expect(app.page.getByRole('status')).toContainText('UTF-16LE');
     await expect(app.page.getByRole('button', { name: '保存', exact: true })).toBeEnabled();
-    await expect(app.page.getByRole('button', { name: '只读试开所选文件 1', exact: true })).toHaveCount(0);
     await closeNormally(app.child);
     const session = JSON.parse(await readFile(path.join(state, 'session/manifest.json'), 'utf8')) as SessionManifest;
-    for (const documentId of [id, largeId]) expect(session.windows[0]?.views.find(view => view.documentId === documentId)?.openMode).toBe('text-preview');
+    for (const documentId of [id, largeId]) expect(session.windows[0]?.views.find(view => view.documentId === documentId)?.openMode).toBe('normal');
     app = await launch();
     await expect(app.page.getByRole('tab')).toHaveCount(3);
     await app.page.locator(`[id="tab-${id}"]`).click();
-    await expect(app.page.locator('.cm-content')).toHaveText(displayed);
-    await expect(app.page.locator('.cm-content')).toHaveAttribute('contenteditable', 'false');
+    await expect(app.page.locator('.unsupported-file-view')).toBeVisible();
     await denyWrites(app.page, id);
     expect(await app.page.evaluate(() => Reflect.get(window, 'previewExecuted'))).toBeUndefined();
     for (const original of originals) expect(sha(await readFile(original.file))).toBe(original.sha256);
-    await app.page.screenshot({ path: path.join(evidence, 'binary-restored-readonly.png') });
+    await app.page.screenshot({ path: path.join(evidence, 'binary-placeholder-restored.png') });
     await closeNormally(app.child);
     for (const instance of instances) expect(instance.diagnostics).toEqual([]);
     await writeFile(path.join(evidence, 'native-release.json'), JSON.stringify({
       checkedAt: new Date().toISOString(), executable, executableSha256, browserVersion: app.browser.version(), dataDir,
-      scope: 'Real offline Release, real native choosers and bytes; explicit text preview only; no business mocks',
-      binaryRequiresExplicitChoice: true, malformedUtf8AndControlsVisibleWithoutExecution: true,
-      saveOverwriteSaveAsAndCopyRejectedByNative: true, twentyMiBBinaryBoundedToOneMiB: true,
-      bomUtf16NotMisclassified: true, sessionPersistsAndRestoresPreviewMode: true,
+      scope: 'Real offline Release, real native choosers and bytes; unsupported placeholders only; no business mocks',
+      binaryOpensReadonlyPlaceholder: true, malformedBinaryContentNotExecuted: true,
+      saveOverwriteSaveAsAndCopyRejectedByNative: true, largeBinaryPlaceholder: true,
+      bomUtf16NotMisclassified: true, sessionPersistsAndRestoresPlaceholderMode: true,
       sourceHashesUnchanged: originals, normalExitCode: app.child.exitCode,
     }, null, 2));
   } finally {

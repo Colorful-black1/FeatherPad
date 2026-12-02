@@ -7,7 +7,7 @@ export interface ReadOnlyOpenCandidate {
 
 export function offerReadOnlyOpen(candidates: readonly ReadOnlyOpenCandidate[], ref: FileRef, error: AppError) {
   const mode = error.code === 'TOO_LARGE' ? 'head-preview'
-    : ['IS_BINARY', 'ENCODING_REQUIRED', 'LOSSY_ENCODING'].includes(error.code) ? 'text-preview' : null;
+    : ['ENCODING_REQUIRED', 'LOSSY_ENCODING'].includes(error.code) ? 'text-preview' : null;
   if (!mode) return [...candidates];
   return [...candidates.filter(candidate => candidate.ref.grantId !== ref.grantId
     || candidate.ref.relativePath !== ref.relativePath), { ref, mode } satisfies ReadOnlyOpenCandidate];

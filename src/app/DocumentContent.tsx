@@ -2,19 +2,21 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from
 import { EditorDocument } from '../features/editor/EditorDocument';
 import type { MarkdownViewProps } from '../features/markdown/MarkdownView';
 
-type ContentKind = 'markdown' | 'html' | 'image';
+type ContentKind = 'markdown' | 'html' | 'image' | 'unsupported';
 const loaders: Record<ContentKind, () => Promise<ComponentType<MarkdownViewProps>>> = {
   markdown: () => import('../features/markdown/MarkdownView').then(module => module.MarkdownView),
   html: () => import('../features/editor/HtmlPreview').then(module => module.HtmlPreview),
   image: () => import('../features/editor/ImageView').then(module => module.ImageView),
+  unsupported: () => import('../features/editor/UnsupportedFileView').then(module => module.UnsupportedFileView),
 };
 
 // Composition owns the optional viewers; the generic editor stays independent.
 export function DocumentContent(props: MarkdownViewProps) {
   const record = props.registry.getDocument(props.id);
   const kind = record?.fragment?.kind === 'image' ? 'image'
-    : !record?.fragment && record?.summary.languageId === 'markdown' ? 'markdown'
-      : !record?.fragment && record?.summary.languageId === 'html' ? 'html' : null;
+    : record?.fragment?.kind === 'unsupported' ? 'unsupported'
+      : !record?.fragment && record?.summary.languageId === 'markdown' ? 'markdown'
+        : !record?.fragment && record?.summary.languageId === 'html' ? 'html' : null;
   return kind ? <OptionalContent key={kind} kind={kind} {...props} /> : <EditorDocument {...props} />;
 }
 
@@ -56,6 +58,6 @@ function OptionalContent({ kind, ...props }: MarkdownViewProps & { kind: Content
       {failed ? '视图加载失败。' : '正在加载视图…'}
       {failed && <button type="button" className="plain-button" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>重试</button>}
     </p>
-    {kind === 'image' ? <p className="notice">图片保持只读。</p> : <EditorDocument {...props} />}</>}
+    {kind === 'image' ? <p className="notice">图片保持只读。</p> : kind === 'unsupported' ? null : <EditorDocument {...props} />}</>}
   </div>;
 }

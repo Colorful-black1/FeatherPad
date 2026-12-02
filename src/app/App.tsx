@@ -586,7 +586,8 @@ export function App() {
       return null;
     }
     setPreviewCandidates(candidates => offerReadOnlyOpen(candidates, reference, result.error));
-    return result.error.message;
+    const offered = offerReadOnlyOpen([], reference, result.error).length > 0;
+    return offered ? null : result.error.message;
   }, [rememberRecentFile, setSidebarOpen, setNotice, setActiveComparisonId]);
 
   const favorites = useFavorites(roots, openOne, rememberRecentWorkspace);
@@ -1160,11 +1161,14 @@ export function App() {
     const snapshot = documents.getSnapshot();
     const id = targetId ?? snapshot.activeId;
     const active = id ? documents.getDocument(id)?.summary : undefined;
+    const activeSource = id ? documents.getDocument(id)?.source : undefined;
     const batch = saveAll.getSnapshot();
     return { hasDocument: !!active, hasComparison: activeComparisonId !== null,
       readOnlyReason: active?.readOnlyReason ?? null, canSaveAs: active?.canSaveAs ?? false,
       formatReason: active && !formatLanguage(active.languageId, active.displayPath) ? '当前语言没有格式化器，Java仅提供高亮。' : null,
-      textViewReason: active?.format.encoding === 'binary' ? '图片视图没有文本位置。' : null,
+      textViewReason: activeSource?.mode === 'unsupported-readonly' ? '此文件类型不支持文本操作。'
+        : activeSource?.mode === 'image-readonly' ? '图片视图没有文本位置。'
+          : activeSource?.format.encoding === 'binary' ? '此文件没有文本位置。' : null,
       hasDirty: snapshot.documents.some(document => document.dirty), isPreview: !!active && tabs.getSnapshot().previewId === active.id,
       tabCount: snapshot.documents.length,
       cleanTabCount: snapshot.documents.filter(document => !document.dirty && !document.closing).length,
@@ -1176,7 +1180,9 @@ export function App() {
       batchBusy: batch.phase === 'running' || batch.phase === 'cancelling' };
   }, [busy, savingCount, closingCount, navigationAvailability, activeComparisonId]);
   const commandAvailability: AppCommandState = {
-    textViewReason: current?.format.encoding === 'binary' ? '图片视图没有文本位置。' : null,
+    textViewReason: currentSource?.mode === 'unsupported-readonly' ? '此文件类型不支持文本操作。'
+      : currentSource?.mode === 'image-readonly' ? '图片视图没有文本位置。'
+        : currentSource?.format.encoding === 'binary' ? '此文件没有文本位置。' : null,
     formatReason: current && !formatLanguage(current.languageId, current.displayPath) ? '当前语言没有格式化器，Java仅提供高亮。' : null,
     hasDocument: !!current, hasComparison: activeComparisonId !== null,
     readOnlyReason: current?.readOnlyReason ?? null, canSaveAs: current?.canSaveAs ?? false,
@@ -1613,7 +1619,7 @@ export function App() {
               </select>
             </label>
             <label className="toolbar-field">语言
-              <select aria-label="语言模式" disabled={currentSource?.mode === 'text-preview' || currentSource?.mode === 'image-readonly'}
+              <select aria-label="语言模式" disabled={currentSource?.mode === 'text-preview' || currentSource?.mode === 'image-readonly' || currentSource?.mode === 'unsupported-readonly'}
                 value={current.languageSource === 'auto' ? 'auto' : current.languageId}
                 onChange={event => { void languagePreferences.choose(current.id, event.currentTarget.value as 'auto' | LanguageId); }}>
                 <option value="auto">自动（{languageLabel(current.languageId)}）</option>
@@ -1719,7 +1725,7 @@ export function App() {
           {tabState.warning && <p className="notice">{tabState.warning}</p>}
           {commandState.warning && <p className="notice">{commandState.warning}</p>}
         </StatusNotices>}
-        <span className="status-end">{activeComparison ? '双文件 · 只读快照' : current?.format.encoding === 'binary' ? '图片 · 只读' : current ? `${current.format.encoding.toUpperCase()}${current.format.bom === 'none' ? '' : ' BOM'} · ${current.format.lineEnding.toUpperCase()}` : '轻羽 FeatherPad'}</span></>}
+        <span className="status-end">{activeComparison ? '双文件 · 只读快照' : currentSource?.mode === 'unsupported-readonly' ? '不支持 · 只读' : currentSource?.mode === 'image-readonly' ? '图片 · 只读' : current ? `${current.format.encoding.toUpperCase()}${current.format.bom === 'none' ? '' : ' BOM'} · ${current.format.lineEnding.toUpperCase()}` : '轻羽 FeatherPad'}</span></>}
     >
       {error && <ErrorDialog message={error} onClose={() => setError(null)} />}
       {replacementPlan && <ReplacePreviewDialog plan={replacementPlan} busy={replacementBusy}

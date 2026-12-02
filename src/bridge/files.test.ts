@@ -31,6 +31,15 @@ it('accepts explicit full or truncated text previews but rejects inconsistent by
   expect(isOpenDocument({ ...preview, content: { ...preview.content, text: 'a\rb' } })).toBe(false);
 });
 
+it('accepts unsupported placeholders without text and rejects malformed modes', () => {
+  const unsupported = { ...valid, mode: 'unsupported-readonly', format: { encoding: 'binary', bom: 'none', lineEnding: 'lf' },
+    content: { kind: 'unsupported' } };
+  expect(isOpenDocument(unsupported)).toBe(true);
+  expect(isOpenDocument({ ...unsupported, content: { kind: 'text', text: '', newlineMap: { documentVersion: 0, endings: [] } } })).toBe(false);
+  expect(isOpenDocument({ ...unsupported, format: { ...unsupported.format, encoding: 'utf-8' } })).toBe(false);
+  expect(isOpenDocument({ ...unsupported, content: null })).toBe(false);
+});
+
 it('requires an explicit versioned discard receipt and rejects unsafe versions and false acknowledgements', () => {
   const receipt = { documentId: valid.documentId, throughVersion: 1, discarded: true };
   expect(isDiscardRecoveryResult(receipt)).toBe(true);

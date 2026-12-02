@@ -21,6 +21,22 @@ it('keeps image payloads out of the text editor, marks them readonly and rejects
   expect(registry.applyTextResult(id, 0, 'cannot-write')).toMatchObject({ ok: false });
 });
 
+it('opens unsupported file types as a read-only placeholder without touching text', () => {
+  const base = fixture();
+  const unsupported: OpenDocument = { ...base, mode: 'unsupported-readonly',
+    format: { encoding: 'binary', bom: 'none', lineEnding: 'lf' }, content: { kind: 'unsupported' } };
+  expect(isOpenDocument(unsupported)).toBe(true);
+  const registry = new DocumentRegistry();
+  const id = registry.openDocument(unsupported);
+  const document = registry.getDocument(id)!;
+  expect(document.state.doc.length).toBe(0);
+  expect(document.fragment).toEqual({ kind: 'unsupported' });
+  expect(document.summary).toMatchObject({ canSaveAs: false, languageId: 'plaintext', dirty: false });
+  expect(document.summary.readOnlyReason).toContain('不支持编辑');
+  expect(registry.captureSave(id)).toMatchObject({ ok: false, error: { code: 'READ_ONLY' } });
+  expect(registry.captureSaveAs(id)).toMatchObject({ ok: false, error: { code: 'READ_ONLY' } });
+});
+
 it('applies a versioned text-tool result once, keeps encoding/mixed endings and rejects a late result', () => {
   const registry = new DocumentRegistry();
   const opened = fixture({ encoding: 'utf-16le', lineEnding: 'mixed' });

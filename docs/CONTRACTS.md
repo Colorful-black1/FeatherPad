@@ -102,6 +102,7 @@ export type OpenDocument = OpenDocumentBase & (
   | { mode: 'normal' | 'degraded'; content: { kind: 'text'; text: string; newlineMap: NonNullable<SaveRequest['newlineMap']> } }
   | { mode: 'large-readonly'; content: { kind: 'chunked'; handleId: string; initialChunk: TextChunk; totalBytes: number } }
   | { mode: 'head-preview'; content: { kind: 'head'; text: string; previewBytes: number; totalBytes: number; truncated: true } }
+  | { mode: 'unsupported-readonly'; content: { kind: 'unsupported' } }
 );
 export interface SaveRequest {
   documentId: DocumentId;
@@ -259,7 +260,9 @@ M2搜索与替换实现契约（2026-11-03，G2通过）：`search_workspace {re
 
 ## 5. 格式化、对比和 Markdown
 
-T310图片variant：`open_document`自动识别PNG/JPEG/GIF/WebP/SVG，返回`mode:'image-readonly',format:{encoding:'binary',bom:'none',lineEnding:'lf'},content:{kind:'image',image:ResourceImage}`。metadata.sizeBytes必须等于image.sizeBytes；原生读取≤20MiB并在像素解码前验证≤40MP，SVG等待宿主白名单清洗/viewport验证，浏览器解码后再复核。图片持有同一canonical identity/DocumentId，原生mark_fragment禁止文本保存；前端正文状态为空且图片payload单独保存，不创建伪文本恢复快照。binary不是文本编码且不能写入session.encodingOverride；显式UTF8源码重开SVG走既有reopen/expectedRevision/adopt，同一DocumentId转为真实可编辑文本；该SVG会话显式保留UTF8 override，以免重启改回图片。普通二进制仅可显式只读试开。
+T310图片variant：`open_document`自动识别PNG/JPEG/GIF/WebP/SVG，返回`mode:'image-readonly',format:{encoding:'binary',bom:'none',lineEnding:'lf'},content:{kind:'image',image:ResourceImage}`。metadata.sizeBytes必须等于image.sizeBytes；原生读取≤20MiB并在像素解码前验证≤40MP，SVG等待宿主白名单清洗/viewport验证，浏览器解码后再复核。图片持有同一canonical identity/DocumentId，原生mark_fragment禁止文本保存；前端正文状态为空且图片payload单独保存，不创建伪文本恢复快照。binary不是文本编码且不能写入session.encodingOverride；显式UTF8源码重开SVG走既有reopen/expectedRevision/adopt，同一DocumentId转为真实可编辑文本；该SVG会话显式保留UTF8 override，以免重启改回图片。普通二进制按2026-12-02占位决策处理，不自动作为文本打开。
+
+2026-12-02不支持类型占位：常规`Auto`打开先识别PDF、ZIP/OOXML、OLE、压缩/可执行/媒体等二进制签名，并以NUL/控制字符比例兜底；命中时返回`mode:'unsupported-readonly'`、`content:{kind:'unsupported'}`及`format:{encoding:'binary',bom:'none',lineEnding:'lf'}`，复用FileRef、DocumentId、canonical identity、只读fragment lease和元数据，不读取、不保存也不试开正文。超过100MiB的二进制同样直接占位，不进入限量预览；未知编码文本仍走原编码选择。`stat_document`和外部刷新对占位文档使用有界头部与文件元数据生成revision，不读取全文件；前端会话不写入binary encodingOverride，重启后重新自动识别为占位。
 
 T310比较快照：`read_comparison_snapshot {ref:FileRef,encoding:string|null}`只读取既有grant授权的完整文本，返回`{text,metadata,format}`。独立FileService读者复用grant校验但不注册或重绑活动文档写所有权；返回规范LF，拒绝图片/限量内容及≥20MiB文本。显式encoding可将SVG作为文本读取。前端记录读取时间/revision与缓冲version，通过Worker比较原文并映射行差异；忽略空白只影响比较，磁盘watch仅提示变化，重新读取必须显式操作。没有合并或写入IPC。
 

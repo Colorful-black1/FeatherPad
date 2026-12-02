@@ -203,6 +203,9 @@ impl FileService {
             .get(id)
             .ok_or_else(|| AppError::new(ErrorCode::NotFound, "此文档未打开。"))?;
         let (file, _) = self.grants.open_file(&document.reference)?;
+        if self.documents.is_unsupported(id) {
+            return super::unsupported::unsupported_metadata(file);
+        }
         if self.documents.encoding(id) == Some("binary") {
             return Ok(
                 super::snapshot::read_snapshot(file, super::assets::MAX_IMAGE_BYTES)?.metadata,
@@ -220,7 +223,7 @@ impl FileService {
         if self.documents.is_fragment(document_id) {
             return Err(AppError::new(
                 ErrorCode::ReadOnly,
-                "只读试开、大文件分页或限量预览不能保存或另存。",
+                "只读试开、大文件分页、限量预览或不支持的文件类型不能保存或另存。",
             ));
         }
         Ok(())

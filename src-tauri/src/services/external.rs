@@ -11,6 +11,7 @@ impl FileService {
         if !matches!(
             document.content,
             crate::models::OpenDocumentContent::Text { .. }
+                | crate::models::OpenDocumentContent::Unsupported
         ) {
             return Err(AppError::new(
                 ErrorCode::ReadOnly,

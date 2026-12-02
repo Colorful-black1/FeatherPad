@@ -279,6 +279,7 @@ export class SessionCoordinator {
         fileRef: record?.source?.ref ?? null,
         diskRevision: record?.source?.metadata.diskRevision ?? null,
         ...(record?.source && record.source.mode !== 'text-preview' && record.source.mode !== 'image-readonly'
+          && record.source.mode !== 'unsupported-readonly'
           && (record.source.format.encoding !== 'utf-8' || /\.svg$/i.test(record.summary.displayPath ?? ''))
           ? { encodingOverride: record.source.format.encoding } : {}),
         openMode: record?.source?.mode === 'text-preview' ? 'text-preview'

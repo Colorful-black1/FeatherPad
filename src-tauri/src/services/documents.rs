@@ -27,6 +27,7 @@ pub struct DocumentRegistry {
     documents: HashMap<String, DocumentLease>,
     fragment_documents: HashSet<String>,
     text_previews: HashSet<String>,
+    unsupported_documents: HashSet<String>,
     chunk_handles: HashMap<String, String>,
     encodings: HashMap<String, String>,
 }
@@ -86,6 +87,9 @@ impl DocumentRegistry {
         }
         if source.text_previews.contains(id) {
             self.text_previews.insert(id.to_owned());
+        }
+        if source.unsupported_documents.contains(id) {
+            self.unsupported_documents.insert(id.to_owned());
         }
         self.chunk_handles.extend(source.chunk_handles);
         Ok(())
@@ -150,6 +154,7 @@ impl DocumentRegistry {
 
     pub(super) fn mark_text_preview(&mut self, id: &str) {
         self.mark_fragment(id);
+        self.unsupported_documents.remove(id);
         if self.documents.contains_key(id) {
             self.text_previews.insert(id.to_owned());
         }
@@ -157,6 +162,22 @@ impl DocumentRegistry {
 
     pub(super) fn is_text_preview(&self, id: &str) -> bool {
         self.text_previews.contains(id)
+    }
+
+    pub(super) fn mark_unsupported(&mut self, id: &str) {
+        self.mark_fragment(id);
+        self.set_encoding(id, "binary");
+        if self.documents.contains_key(id) {
+            self.unsupported_documents.insert(id.to_owned());
+        }
+    }
+
+    pub(super) fn clear_unsupported(&mut self, id: &str) {
+        self.unsupported_documents.remove(id);
+    }
+
+    pub(super) fn is_unsupported(&self, id: &str) -> bool {
+        self.unsupported_documents.contains(id)
     }
 
     pub(super) fn is_head_preview(&self, id: &str) -> bool {
@@ -199,6 +220,7 @@ impl DocumentRegistry {
         }
         let was_fragment = self.fragment_documents.remove(id);
         self.text_previews.remove(id);
+        self.unsupported_documents.remove(id);
         self.encodings.remove(id);
         let handles_before = self.chunk_handles.len();
         self.chunk_handles.retain(|_, owner| owner != id);

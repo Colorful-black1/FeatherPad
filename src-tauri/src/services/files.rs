@@ -82,7 +82,7 @@ impl FileService {
         if encoding.is_some_and(|label| !super::encoding::LABELS.contains(&label)) {
             return Err(AppError::new(ErrorCode::Unsupported, "不支持所选编码。"));
         }
-        let (file, path) = self.grants.open_file(&reference)?;
+        let (mut file, path) = self.grants.open_file(&reference)?;
         let existing_id = self
             .documents
             .owner_at(&path)
@@ -104,6 +104,12 @@ impl FileService {
                 preferred_document_id,
             )? {
                 return Ok(image);
+            }
+            let reopens_text_preview = existing_id
+                .as_deref()
+                .is_some_and(|id| self.documents.is_text_preview(id));
+            if !reopens_text_preview && super::unsupported::peek_unsupported(&mut file)? {
+                return self.open_unsupported(reference, file, preferred_document_id);
             }
         }
         if preferred_document_id.is_none() {
@@ -201,6 +207,9 @@ impl FileService {
             }
             Err(error) => return Err(error),
         };
+        if encoding.is_none() && super::unsupported::looks_unsupported(&snapshot.bytes) {
+            return self.open_unsupported_snapshot(reference, snapshot, preferred_document_id);
+        }
         let decoded = super::encoding::decode_text(&snapshot.bytes, encoding)?;
         let source = decoded.text.as_str();
         let long_line = has_long_line(source);
@@ -211,6 +220,16 @@ impl FileService {
             .filter(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
             .count();
         if source.contains('\0') || controls > source.chars().count() / 100 {
+            if encoding.is_none() && super::unsupported::looks_unsupported(&snapshot.bytes) {
+                return self.open_unsupported_snapshot(reference, snapshot, preferred_document_id);
+            }
+            if encoding.is_none() && super::unsupported::probably_utf16_without_bom(&snapshot.bytes)
+            {
+                return Err(AppError::new(
+                    ErrorCode::EncodingRequired,
+                    "文件可能使用UTF-16编码，请选择编码。",
+                ));
+            }
             return Err(AppError::new(
                 ErrorCode::IsBinary,
                 "文件可能是二进制，无法作为普通文本打开。",
@@ -253,6 +272,7 @@ impl FileService {
             preferred_document_id,
         )?;
         self.documents.set_encoding(&document_id, decoded.encoding);
+        self.documents.clear_unsupported(&document_id);
         Ok(OpenDocument {
             document_id,
             canonical_identity,
@@ -358,12 +378,19 @@ impl FileService {
         preferred_document_id: Option<&str>,
         encoding: Option<&str>,
     ) -> Result<OpenDocument, AppError> {
-        let snapshot = read_stream_snapshot_with_encoding(
+        let snapshot = match read_stream_snapshot_with_encoding(
             file,
             super::save::MAX_FILE_BYTES,
             0..INITIAL_CHUNK_BYTES + 8,
             encoding,
-        )?;
+        ) {
+            Ok(snapshot) => snapshot,
+            Err(error) if encoding.is_none() && error.code == ErrorCode::IsBinary => {
+                let (file, _) = self.grants.open_file(&reference)?;
+                return self.open_unsupported(reference, file, preferred_document_id);
+            }
+            Err(error) => return Err(error),
+        };
         if OpenPolicy::for_size(snapshot.metadata.size_bytes) != OpenPolicy::LargeReadOnly {
             return Err(AppError::new(
                 ErrorCode::Conflict,
@@ -383,6 +410,7 @@ impl FileService {
             preferred_document_id,
         )?;
         self.documents.mark_fragment(&document_id);
+        self.documents.clear_unsupported(&document_id);
         self.documents
             .set_encoding(&document_id, snapshot.encoding.encoding());
         let handle_id = self
@@ -447,6 +475,7 @@ impl FileService {
             preferred_document_id,
         )?;
         self.documents.mark_fragment(&document_id);
+        self.documents.clear_unsupported(&document_id);
         self.documents
             .set_encoding(&document_id, snapshot.encoding.encoding());
         Ok(OpenDocument {

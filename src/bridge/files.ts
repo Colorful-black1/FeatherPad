@@ -177,6 +177,9 @@ export function isOpenDocument(value: unknown): value is OpenDocument {
   }
   if (value.mode === 'image-readonly' && content.kind === 'image') return isResourceImage(content.image)
     && content.image.sizeBytes === metadata.sizeBytes && format.encoding === 'binary' && format.bom === 'none';
+  if (value.mode === 'unsupported-readonly' && content.kind === 'unsupported') {
+    return format.encoding === 'binary' && format.bom === 'none' && format.lineEnding === 'lf';
+  }
   if (value.mode === 'large-readonly' && content.kind === 'chunked') {
     return nonemptyString(content.handleId) && safeCount(content.totalBytes)
       && content.totalBytes === metadata.sizeBytes && isTextChunk(content.initialChunk);

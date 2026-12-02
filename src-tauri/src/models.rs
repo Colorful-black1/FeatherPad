@@ -260,12 +260,13 @@ pub enum OpenDocumentContent {
         total_bytes: u64,
         truncated: bool,
     },
+    Unsupported,
 }
 
 impl OpenDocumentContent {
     pub fn text(&self) -> Option<&str> {
         match self {
-            Self::Image { .. } => None,
+            Self::Image { .. } | Self::Unsupported => None,
             Self::Text { text, .. } | Self::Head { text, .. } => Some(text),
             Self::Chunked { initial_chunk, .. } => Some(&initial_chunk.text),
         }

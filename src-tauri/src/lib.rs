@@ -41,6 +41,7 @@ pub mod services {
     pub mod text;
     pub mod text_preview;
     pub mod trash;
+    pub mod unsupported;
     pub mod walker;
     pub mod watch;
     pub mod windows;
