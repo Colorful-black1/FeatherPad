@@ -8,6 +8,7 @@ interface PendingTransfer {
   target: FileRef;
   targetName: string;
   mode: TransferMode;
+  onComplete?: ((result: TransferBatchResult) => void) | undefined;
 }
 
 interface TransferOutcome {
@@ -80,6 +81,7 @@ export function useFileTransfer(store: WorkspaceStore, onRenamed: ((documents: r
           if (mounted.current) setProgress({ completed: update.completed, total: update.total });
         },
       );
+      transfer.onComplete?.(result);
       if (result.renamedDocuments.length > 0) onRenamed?.(result.renamedDocuments);
       if (transfer.mode === 'copy' && result.succeeded.length > 0) {
         const paths = result.succeeded.map(item => item.entry.ref.relativePath);
@@ -107,10 +109,16 @@ export function useFileTransfer(store: WorkspaceStore, onRenamed: ((documents: r
     }
   }
 
-  function request(sources: readonly DirectoryEntry[], target: FileRef, targetName: string, mode: TransferMode) {
+  function request(
+    sources: readonly DirectoryEntry[],
+    target: FileRef,
+    targetName: string,
+    mode: TransferMode,
+    onComplete?: (result: TransferBatchResult) => void,
+  ) {
     if (running.current || pending || sources.length === 0) return;
     origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const transfer = { sources: [...sources], target, targetName, mode };
+    const transfer = { sources: [...sources], target, targetName, mode, onComplete };
     setError(null);
     setOutcome(null);
     setProgress(null);

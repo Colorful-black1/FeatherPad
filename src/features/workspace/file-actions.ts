@@ -1,5 +1,5 @@
 import type { DirectoryEntry, FileRef } from '../../shared/contracts/files';
-import type { WorkspaceSnapshot } from './store';
+import type { WorkspaceRoot, WorkspaceSnapshot } from './store';
 
 const illegalCharacters = /[<>:"/\\|?*]/;
 const reservedNames = new Set(['CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$']);
@@ -25,6 +25,14 @@ export function findDirectoryEntry(snapshot: WorkspaceSnapshot, relativePath: st
     if (found) return found;
   }
   return null;
+}
+
+/** Resolves the absolute display path of a tree entry under the active root. */
+export function entryDisplayPath(root: WorkspaceRoot | null, entry: DirectoryEntry): string | null {
+  const base = root?.displayPath;
+  if (!base) return null;
+  const separator = base.includes('\\') ? '\\' : '/';
+  return `${base.replace(/[\\/]+$/, '')}${separator}${entry.ref.relativePath.split('/').join(separator)}`;
 }
 
 export function creationParent(snapshot: WorkspaceSnapshot): FileRef | null {

@@ -221,6 +221,22 @@ test('Web mock: an unknown release keeps a read-only full copy that explicit Sav
   expect(await page.evaluate(() => (Reflect.get(window, 'tabFiles') as Map<string, string>).get('a.txt'))).toBe('a original');
 });
 
+test('Web mock: Open Editors supports multi-select and batch close', async ({ page }) => {
+  await folder(page);
+  await page.getByRole('treeitem', { name: 'a.txt', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'b.txt', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'c.txt', exact: true }).click();
+  await page.locator('.open-editors > summary').click();
+  const options = page.locator('.open-editors').getByRole('option');
+  await expect(options).toHaveCount(3);
+  await options.filter({ hasText: 'a.txt' }).click();
+  await options.filter({ hasText: 'c.txt' }).click({ modifiers: ['Control'] });
+  await expect(page.locator('.open-editor-select[aria-selected="true"]')).toHaveCount(2);
+  await options.filter({ hasText: 'c.txt' }).press('Delete');
+  await expect(page.getByRole('tab')).toHaveCount(1);
+  await expect(options).toHaveCount(1);
+});
+
 test('Web mock: pin metadata survives reload, explicit close clears it, and duplicate names show parents', async ({ page }) => {
   await folder(page);
   await page.getByRole('treeitem', { name: 'b.txt', exact: true }).dblclick();

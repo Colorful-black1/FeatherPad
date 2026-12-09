@@ -26,11 +26,21 @@ async function destroyWindow() {
   await getCurrentWindow().destroy();
 }
 
+const DESTROY_TIMEOUT_MS = 5_000;
+
+function cancelled(): ResultEnvelope<{ ready: true }> {
+  return {
+    ok: false,
+    error: { code: 'CANCELLED', message: '退出操作已取消。', retryable: true },
+  };
+}
+
 export class HotExitCoordinator {
   private snapshot: HotExitSnapshot = { phase: 'idle', error: null, failedDocumentIds: [] };
   private readonly listeners = new Set<() => void>();
   private active: Promise<ResultEnvelope<{ ready: true }>> | null = null;
   private frozen = false;
+  private generation = 0;
 
   constructor(
     private readonly registry: DocumentRegistry,
@@ -50,11 +60,24 @@ export class HotExitCoordinator {
 
   prepare(): Promise<ResultEnvelope<{ ready: true }>> {
     if (this.active) return this.active;
-    const operation = this.prepareNow().finally(() => {
+    const generation = this.generation;
+    const operation = this.prepareNow(generation).finally(() => {
       if (this.active === operation) this.active = null;
     });
     this.active = operation;
     return operation;
+  }
+
+  /**
+   * Native WM_CLOSE can arrive repeatedly while the user is deciding what to
+   * do with a failed hot exit. Do not restart or replace that operation; the
+   * dialog is already the single owner of the next action.
+   */
+  requestClose(): Promise<ResultEnvelope<{ ready: true }>> {
+    if (this.snapshot.phase === 'failed') {
+      return Promise.resolve(failed('请先处理当前的安全退出提示。') as ResultEnvelope<{ ready: true }>);
+    }
+    return this.prepare();
   }
 
   /**
@@ -83,7 +106,8 @@ export class HotExitCoordinator {
 
   async discardAndExit(): Promise<ResultEnvelope<{ ready: true }>> {
     if (this.active) return this.active;
-    const operation = this.discardAndExitNow().finally(() => {
+    const generation = this.generation;
+    const operation = this.discardAndExitNow(generation).finally(() => {
       if (this.active === operation) this.active = null;
     });
     this.active = operation;
@@ -91,6 +115,11 @@ export class HotExitCoordinator {
   }
 
   resume() {
+    // Invalidate any exit operation that is still waiting on an IPC call. Its
+    // late continuation must not publish a new failure or destroy the window
+    // after the user has returned to the editor.
+    this.generation += 1;
+    this.active = null;
     if (!this.frozen) return;
     this.frozen = false;
     this.registry.cancelHotExit();
@@ -116,25 +145,31 @@ export class HotExitCoordinator {
     return { failedIds, errors };
   }
 
-  private async prepareNow(): Promise<ResultEnvelope<{ ready: true }>> {
+  private async prepareNow(generation: number): Promise<ResultEnvelope<{ ready: true }>> {
     this.freeze();
     this.publish({ phase: 'preparing', error: null, failedDocumentIds: [] });
     const { failedIds, errors } = await this.flushDirty();
+    if (this.isCancelled(generation)) return cancelled();
     if (failedIds.length > 0) return this.fail(failedIds, errors);
     const savedSession = await this.session.flush();
+    if (this.isCancelled(generation)) return cancelled();
     if (!savedSession.ok) return this.fail([], [savedSession.error.message]);
     const removed = await this.removeWindowSession();
+    if (this.isCancelled(generation)) return cancelled();
     if (!removed.ok) return this.fail([], [removed.error.message]);
     try {
-      await this.destroy();
+      await this.destroyWindow();
+      if (this.isCancelled(generation)) return cancelled();
       this.publish({ phase: 'idle', error: null, failedDocumentIds: [] });
       return { ok: true, value: { ready: true } };
-    } catch {
-      return this.fail([], ['窗口关闭请求未确认；本地恢复快照和会话清单已保存。']);
+    } catch (error) {
+      if (this.isCancelled(generation)) return cancelled();
+      return this.fail([], [error instanceof Error && error.message
+        ? error.message : '窗口关闭请求未确认；本地恢复快照和会话清单已保存。']);
     }
   }
 
-  private async discardAndExitNow(): Promise<ResultEnvelope<{ ready: true }>> {
+  private async discardAndExitNow(generation: number): Promise<ResultEnvelope<{ ready: true }>> {
     this.freeze();
     this.publish({ phase: 'preparing', error: null, failedDocumentIds: [] });
     this.recovery.stop();
@@ -162,6 +197,7 @@ export class HotExitCoordinator {
         // Advance the generation while retaining the hot-exit input fence and undo.
         this.registry.cancelClose(id, throughVersion);
       }
+      if (this.isCancelled(generation)) return cancelled();
       if (!result.ok || result.value.documentId !== id
         || result.value.throughVersion !== throughVersion
         || result.value.discarded !== true) {
@@ -171,13 +207,17 @@ export class HotExitCoordinator {
     }
     if (failedIds.length > 0) return this.fail(failedIds, errors);
     const cleared = await this.session.clear();
+    if (this.isCancelled(generation)) return cancelled();
     if (!cleared.ok) return this.fail([], [cleared.error.message]);
     try {
-      await this.destroy();
+      await this.destroyWindow();
+      if (this.isCancelled(generation)) return cancelled();
       this.publish({ phase: 'idle', error: null, failedDocumentIds: [] });
       return { ok: true, value: { ready: true } };
-    } catch {
-      return this.fail([], ['放弃标记与会话清理已完成，但窗口关闭请求未确认。']);
+    } catch (error) {
+      if (this.isCancelled(generation)) return cancelled();
+      return this.fail([], [error instanceof Error && error.message
+        ? error.message : '放弃标记与会话清理已完成，但窗口关闭请求未确认。']);
     }
   }
 
@@ -187,6 +227,26 @@ export class HotExitCoordinator {
     this.session.stop();
     this.recovery.stop();
     this.registry.beginHotExit();
+  }
+
+  private isCancelled(generation: number) {
+    return generation !== this.generation;
+  }
+
+  private async destroyWindow() {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        this.destroy(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error('窗口关闭请求超时未确认；本地恢复快照和会话清单已保存。'));
+          }, DESTROY_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
   }
 
   private dirtyIds() {

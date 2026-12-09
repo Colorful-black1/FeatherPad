@@ -65,6 +65,7 @@ import type { SearchScope } from '../features/search-tools/search-query';
 import { Explorer } from '../features/workspace/Explorer';
 import { RecentList } from '../features/workspace/RecentList';
 import { TrashDialog } from '../features/workspace/TrashDialog';
+import { entryDisplayPath } from '../features/workspace/file-actions';
 import { workspace, type WorkspaceRoot } from '../features/workspace/store';
 import { WorkspaceSync } from '../features/workspace/sync';
 import { searchBridge, type SearchFileResult, type SearchMatch } from '../bridge/search';
@@ -213,7 +214,7 @@ export function App() {
   const [rollbackOutcome, setRollbackOutcome] = useState<RollbackBatchOutcome | null>(null);
   const [replacementCommitUnknown, setReplacementCommitUnknown] = useState(false);
   const [previewCandidates, setPreviewCandidates] = useState<ReadOnlyOpenCandidate[]>([]);
-  const [trashEntry, setTrashEntry] = useState<DirectoryEntry | null>(null);
+  const [trashEntries, setTrashEntries] = useState<readonly DirectoryEntry[] | null>(null);
   const opening = useRef(false);
   const [commands] = useState(createAppCommands);
   const [workspaceSync] = useState(() => new WorkspaceSync(workspace));
@@ -361,7 +362,7 @@ export function App() {
       await startupReady;
       await settings.flushFontSize();
       await languagePreferences.flush();
-      if (active) await hotExit.prepare();
+      if (active) await hotExit.requestClose();
     }).then(unlisten => {
       if (active) unlistenClose = unlisten;
       else unlisten();
@@ -662,6 +663,25 @@ export function App() {
       if (failure) setError(failure);
     } finally { setBusy(false); }
   }, [openOne, setBusy, setError]);
+
+  const openTreeEntries = useCallback(async (entries: readonly DirectoryEntry[]) => {
+    const files = entries.filter(entry => entry.kind === 'file');
+    if (files.length === 0) {
+      setNotice('所选项目中没有可打开的文件。');
+      return;
+    }
+    setAutoFocus(true);
+    setBusy(true);
+    setError(null);
+    const failures: string[] = [];
+    try {
+      for (const entry of files) {
+        const failure = await openOne(entry.ref, 'pinned');
+        if (failure) failures.push(`${entry.name}：${failure}`);
+      }
+    } finally { setBusy(false); }
+    if (failures.length > 0) setError(failures.join('；'));
+  }, [openOne, setAutoFocus, setBusy, setError, setNotice]);
 
   const revealWorkspaceEntry = useCallback((entry: DirectoryEntry) => {
     void files.revealEntry(entry.ref).then(result => {
@@ -1420,6 +1440,30 @@ export function App() {
     openComparison(entry.ref, right, `对比 ${entry.name}`);
   }, [openComparison, setError]);
 
+  const compareEntries = useCallback((entries: readonly DirectoryEntry[]) => {
+    const filesToCompare = entries.filter(entry => entry.kind === 'file');
+    if (filesToCompare.length !== 2) {
+      setNotice('比较所选文件需要正好选中两个文件。');
+      return;
+    }
+    openComparison(filesToCompare[0]!.ref, filesToCompare[1]!.ref,
+      `对比 ${filesToCompare[0]!.name} ↔ ${filesToCompare[1]!.name}`);
+  }, [openComparison, setNotice]);
+
+  const copyEntryPaths = useCallback((entries: readonly DirectoryEntry[], relative: boolean) => {
+    if (entries.length === 0) return;
+    if (!navigator.clipboard) { setError('当前环境无法访问剪贴板。'); return; }
+    const root = workspaceState.root;
+    const separator = root?.displayPath?.includes('\\') ? '\\' : '/';
+    const lines = entries.map(entry => relative
+      ? entry.ref.relativePath.split('/').join(separator)
+      : entryDisplayPath(root, entry) ?? entry.ref.relativePath);
+    void navigator.clipboard.writeText(lines.join('\r\n')).then(
+      () => setNotice(`已复制 ${lines.length} 个${relative ? '相对' : ''}路径。`, 'success'),
+      () => setError('无法复制路径，请检查剪贴板权限。'),
+    );
+  }, [setError, setNotice, workspaceState.root]);
+
   const commandActions = useMemo<AppCommandActions>(() => ({
     'file.new': newFile, 'window.new': async () => {
       const result = await desktopBridge.createWindow();
@@ -1658,15 +1702,20 @@ export function App() {
           <Explorer currentReference={currentReference} onOpen={(reference, intent) => void openTreeFile(reference, intent ?? 'pinned')}
             onOpenInNewWindow={openTreeEntryInNewWindow}
             onCompare={entry => void compareWith(entry)}
+            onCompareMany={compareEntries}
+            onOpenMany={entries => void openTreeEntries(entries)}
+            onCopyPaths={copyEntryPaths}
+            onNotice={message => setNotice(message)}
             onManageWorkspace={() => showSidebarView('workspace')}
             onReveal={revealWorkspaceEntry}
             openEditors={<OpenEditors documents={snapshot.documents} activeId={snapshot.activeId}
               busy={busy || savingCount > 0 || batchBusy || closingCount > 0} onSelect={selectTab}
-              onClose={id => void executeCommand('file.close', id)} />}
+              onClose={id => void executeCommand('file.close', id)}
+              onCloseMany={ids => void requestCloseBatch(ids)} />}
             onNewText={() => void executeCommand('file.new')}
             onChooseFile={() => void executeCommand('file.open')}
             onChooseFolder={() => void executeCommand('workspace.open')}
-            onTrash={setTrashEntry} mutationBlocked={busy || savingCount > 0 || batchBusy || closingCount > 0}
+            onTrash={setTrashEntries} mutationBlocked={busy || savingCount > 0 || batchBusy || closingCount > 0}
             onRenamed={renamed => {
               void applyPathMappings(renamed);
             }} />
@@ -1848,7 +1897,7 @@ export function App() {
             else { const id = documents.getSnapshot().activeId; if (id) documents.focus(id); }
           });
         }} />}
-      {trashEntry && <TrashDialog entry={trashEntry} store={workspace} documents={snapshot.documents}
+      {trashEntries && <TrashDialog entries={trashEntries} store={workspace} documents={snapshot.documents}
         captureSnapshots={ids => documents.captureTrashSnapshots(ids)}
         saveDocuments={async ids => {
           setSavingCount(count => count + 1);
@@ -1862,16 +1911,18 @@ export function App() {
             return null;
           } finally { setSavingCount(count => count - 1); }
         }}
-        onTrashed={result => {
-          documents.markTrashed(result);
-          setTrashEntry(null);
-          setNotice(`已移至系统回收站。${result.missingDocumentIds.length ? '已打开的内容仍保留，可另存为新文件。' : ''}`, 'success');
+        onTrashed={(results, failedCount) => {
+          for (const result of results) documents.markTrashed(result);
+          const protectedMissing = results.some(result => result.missingDocumentIds.length > 0);
+          setNotice(`已移至系统回收站 ${results.length} 项${failedCount > 0 ? `；${failedCount} 项失败。` : '。'}${protectedMissing ? '已打开的内容仍保留，可另存为新文件。' : ''}`, failedCount > 0 ? 'info' : 'success');
+        }} onClose={() => {
+          setTrashEntries(null);
           requestAnimationFrame(() => {
             const id = documents.getSnapshot().activeId;
             if (id) documents.focus(id);
             else window.document.querySelector<HTMLButtonElement>('[aria-label="刷新目录树"]')?.focus();
           });
-        }} onClose={() => setTrashEntry(null)} />}
+        }} />}
       {settingsOpen && <SettingsDialog coordinator={settings} suspended={paletteMode !== null} onClose={() => {
         setSettingsOpen(false);
         requestAnimationFrame(() => {

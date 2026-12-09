@@ -27,7 +27,7 @@ gh auth status
 | `src-tauri/tauri.conf.json` | updater 更新地址、公钥和 Windows 安装模式 |
 | `src-tauri/tauri.updater.conf.json` | 仅发布构建启用 `createUpdaterArtifacts` |
 | `.github/workflows/build.yml` | Tag 发布与手动构建 |
-| `src-tauri/windows/installer-hooks.nsh` | 普通安装要求关闭应用；`/UPDATE` 交给 Tauri 更新流程 |
+| `src-tauri/windows/installer-hooks.nsh` | 普通安装/卸载先请求运行中的轻羽安全退出；`/UPDATE` 交给 Tauri 更新流程 |
 | `scripts/ci/package-release.ps1` | 打包安装器、便携包、签名和校验和 |
 | `scripts/ci/updater-manifest.mjs` | 生成 Release 使用的 `latest.json` |
 
@@ -235,6 +235,7 @@ gh secret list --repo Colorful-black1/FeatherPad
 | `Release 'v1.0.0' already exists` | 工作流拒绝覆盖已有 Release。使用新版本 Tag，或由维护者明确处理旧 Release。 |
 | 找不到 `.sig` 或 `latest.json` | 构建未使用 `src-tauri/tauri.updater.conf.json`，或发布 job 未执行。检查 Tag 构建日志。 |
 | 安装后仍无法自动更新 | 当前安装的是 `0.1.0`，或构建时公钥仍是占位符。先配置真实公钥并手动安装一次正式 `1.0.0`。 |
+| 安装或卸载时提示轻羽仍在运行 | 普通安装/卸载会先请求轻羽通过热退出保存恢复副本和会话；图形安装等待约 3 秒，静默安装最多约 30 秒。若仍未退出，请处理轻羽中的保存/错误提示后点击“重试”。安装器不会强制结束编辑器。 |
 | 便携版没有更新按钮 | 预期行为；便携版请手动下载新版本。 |
 | SmartScreen 提示未知发布者 | 安装包没有 Windows Authenticode 代码签名；更新签名不能消除该提示。 |
 

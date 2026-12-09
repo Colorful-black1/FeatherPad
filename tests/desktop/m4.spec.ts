@@ -431,6 +431,14 @@ test('M4 CLI, single instance and multi-window ownership use the real Release', 
 
 test('M4 installer launches, upgrades and uninstalls without deleting user data', async () => {
   test.setTimeout(300_000);
+  const installerStateKey = 'HKCU\\Software\\featherpad\\轻羽 FeatherPad';
+  const uninstallKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\轻羽 FeatherPad';
+  // NSIS stores the previous install directory in the same per-user key used
+  // by a real installation. Never mutate that state on a developer machine.
+  test.skip(
+    await registryQuery(installerStateKey) || await registryQuery(uninstallKey),
+    'M4 installer regression requires an isolated Windows user/VM without an existing FeatherPad installation.',
+  );
   const runRoot = path.join(project, '.artifacts/T402', `m4-install-${randomUUID()}`);
   const evidence = path.join(project, '.artifacts/native',
     evidenceRunId(test.info().config.metadata.evidenceRunId), 'm4-installer');
@@ -484,21 +492,34 @@ test('M4 installer launches, upgrades and uninstalls without deleting user data'
       request: { fileAssociation: true, contextMenu: true },
     });
     expect(enabled.ok).toBe(true);
-    const blockedUninstall = await runProcess(uninstaller, ['/S', `_?=${installRoot}`], { timeoutMs: 30_000 });
-    expect(blockedUninstall.code).toBe(2);
-    expect(app.child.exitCode).toBeNull();
-    expect(await registryQuery('HKCU\\Software\\Classes\\FeatherPad.Text')).toBe(true);
+
+    const upgrade = await runProcess(installer, ['/S', `/D=${installRoot}`], { timeoutMs: 180_000 });
+    expect(upgrade.code).toBe(0);
+    await expect.poll(
+      () => app!.child.exitCode !== null || app!.child.signalCode !== null,
+      { timeout: 30_000 },
+    ).toBe(true);
+    expect(app.child.exitCode).toBe(0);
     await stopApp(app);
     app = undefined;
-
-    const upgrade = await runProcess(installer, ['/S', `/D=${installRoot}`], { timeoutMs: 120_000 });
-    expect(upgrade.code).toBe(0);
     expect(sha256(await readFile(sentinel))).toBe(sentinelHash);
     expect(await registryData('HKCU\\Software\\Classes\\FeatherPad.Text\\shell\\open\\command'))
       .toContain(installedExe);
 
-    const uninstall = await runProcess(uninstaller, ['/S'], { timeoutMs: 120_000 });
+    app = await launchApp(installedExe, {
+      profileRoot, cwd: installRoot,
+      env: { LOCALAPPDATA: localAppData, PATH: `${process.env.SystemRoot}\\System32` },
+      windowsHide: true,
+    });
+    const uninstall = await runProcess(uninstaller, ['/S'], { timeoutMs: 180_000 });
     expect(uninstall.code).toBe(0);
+    await expect.poll(
+      () => app!.child.exitCode !== null || app!.child.signalCode !== null,
+      { timeout: 30_000 },
+    ).toBe(true);
+    expect(app.child.exitCode).toBe(0);
+    await stopApp(app);
+    app = undefined;
     await expect.poll(async () => {
       try {
         return await stat(path.join(installRoot, 'featherpad.exe')).then(() => false, () => true);
@@ -522,7 +543,8 @@ test('M4 installer launches, upgrades and uninstalls without deleting user data'
       changesDefaultApp: status.value.changesDefaultApp,
       silentUpgradeSucceeded: true,
       silentUninstallSucceeded: true,
-      uninstallWhileRunningRefusedWithoutKillingEditor: true,
+      upgradeClosedRunningEditor: true,
+      uninstallClosedRunningEditor: true,
       optInAssociationsRetainedAcrossUpgradeAndRemovedOnUninstall: true,
       productDataSentinelPreserved: sentinel,
       productDataSentinelSha256: sentinelHash,
@@ -532,6 +554,11 @@ test('M4 installer launches, upgrades and uninstalls without deleting user data'
     if (await stat(path.join(installRoot, 'uninstall.exe')).then(() => true, () => false)) {
       await runProcess(path.join(installRoot, 'uninstall.exe'), ['/S'], { timeoutMs: 120_000 }).catch(() => undefined);
     }
+    // The stock uninstaller intentionally keeps the previous install location
+    // so the next installer can preselect it. Remove the test's temporary
+    // values so a later manual install never inherits an .artifacts path.
+    await registryDelete(installerStateKey);
+    await registryDelete(uninstallKey);
   }
 });
 

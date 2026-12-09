@@ -29,6 +29,16 @@ export function selectedEntries(snapshot: WorkspaceSnapshot): DirectoryEntry[] {
     .filter((entry): entry is DirectoryEntry => entry !== undefined);
 }
 
+/** Resolves selected entries in the same order as the rendered tree. */
+export function selectedVisibleEntries(snapshot: WorkspaceSnapshot): DirectoryEntry[] {
+  const selected = new Set(snapshot.selectedPaths);
+  return visibleEntries(snapshot).filter(entry => selected.has(entry.ref.relativePath));
+}
+
+export function isOperationEntry(entry: DirectoryEntry): boolean {
+  return entry.kind !== 'junction' && entry.kind !== 'symlink';
+}
+
 export function selectionRange(
   visiblePaths: readonly string[],
   anchorPath: string | null,
@@ -49,10 +59,10 @@ export function selectionRange(
  * Drops links (not transferable), duplicate paths and children whose selected
  * parent directory would already move or copy the same entry.
  */
-export function normalizeTransferEntries(entries: readonly DirectoryEntry[]): DirectoryEntry[] {
+export function normalizeSelectedEntries(entries: readonly DirectoryEntry[]): DirectoryEntry[] {
   const seen = new Set<string>();
   const unique = entries.filter(entry => {
-    if (entry.kind === 'junction' || entry.kind === 'symlink') return false;
+    if (!isOperationEntry(entry)) return false;
     const key = `${entry.ref.grantId}\0${entry.ref.relativePath}`;
     if (seen.has(key)) return false;
     seen.add(key);
@@ -69,6 +79,10 @@ export function normalizeTransferEntries(entries: readonly DirectoryEntry[]): Di
     }
     return true;
   });
+}
+
+export function normalizeTransferEntries(entries: readonly DirectoryEntry[]): DirectoryEntry[] {
+  return normalizeSelectedEntries(entries);
 }
 
 /** A drag started on a selected row drags the whole selection; otherwise only that row. */

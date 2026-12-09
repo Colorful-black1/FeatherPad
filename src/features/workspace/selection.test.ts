@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DirectoryEntry, FileRef } from '../../shared/contracts/files';
 import type { DirectoryRecord, WorkspaceSnapshot } from './store';
 import {
-  dragSourcesFor, normalizeTransferEntries, selectedEntries, selectionRange, visibleEntries,
+  dragSourcesFor, normalizeTransferEntries, selectedEntries, selectedVisibleEntries, selectionRange, visibleEntries,
 } from './selection';
 
 const grantId = 'grant' as FileRef['grantId'];
@@ -78,6 +78,16 @@ describe('workspace selection', () => {
       selectedPaths: ['beta.txt', 'missing.txt', 'alpha.txt'],
     });
     expect(selectedEntries(selected).map(item => item.ref.relativePath)).toEqual(['beta.txt', 'alpha.txt']);
+  });
+
+  it('resolves selected entries in visible tree order', () => {
+    const selected = snapshot({
+      records: { '': record([folder, alpha, beta]), folder: record([nested]) },
+      expanded: { folder: true },
+      selectedPaths: ['beta.txt', 'folder/nested.txt', 'alpha.txt'],
+    });
+    expect(selectedVisibleEntries(selected).map(item => item.ref.relativePath))
+      .toEqual(['folder/nested.txt', 'alpha.txt', 'beta.txt']);
   });
 
   it('filters links, duplicates and nested selections before transfer', () => {

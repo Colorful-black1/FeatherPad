@@ -223,4 +223,88 @@ describe('HotExitCoordinator', () => {
     expect(h.registry.getDocument(id)?.summary.hotExitFrozen).toBe(true);
     expect(h.coordinator.getSnapshot().phase).toBe('failed');
   });
+
+  it('does not restart hot exit for repeated native close requests while the failure dialog is open', async () => {
+    const h = fixture();
+    const id = crypto.randomUUID() as DocumentId;
+    h.registry.openRecovered(recovered(id));
+    h.flushRecovery.mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'IPC_UNAVAILABLE', message: 'controlled unavailable', retryable: true },
+    });
+
+    expect((await h.coordinator.prepare()).ok).toBe(false);
+    const flushesBefore = h.flushRecovery.mock.calls.length;
+    expect((await h.coordinator.requestClose()).ok).toBe(false);
+    expect(h.flushRecovery).toHaveBeenCalledTimes(flushesBefore);
+    expect(h.coordinator.getSnapshot().phase).toBe('failed');
+  });
+
+  it('invalidates a pending exit when the user returns to the editor', async () => {
+    const h = fixture();
+    const id = crypto.randomUUID() as DocumentId;
+    h.registry.openRecovered(recovered(id));
+    let releaseDestroy!: () => void;
+    let markDestroyStarted!: () => void;
+    const destroyStarted = new Promise<void>(resolve => { markDestroyStarted = resolve; });
+    h.destroy.mockImplementationOnce(() => new Promise<void>(resolve => {
+      releaseDestroy = resolve;
+      markDestroyStarted();
+    }));
+
+    const pending = h.coordinator.prepare();
+    await destroyStarted;
+    h.coordinator.resume();
+    releaseDestroy();
+    expect((await pending).ok).toBe(false);
+    expect(h.coordinator.getSnapshot().phase).toBe('idle');
+    expect(h.recovery.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows a new close request after returning while the old destroy is still pending', async () => {
+    const h = fixture();
+    const id = crypto.randomUUID() as DocumentId;
+    h.registry.openRecovered(recovered(id));
+    let releaseFirstDestroy!: () => void;
+    let markFirstDestroyStarted!: () => void;
+    const firstDestroyStarted = new Promise<void>(resolve => { markFirstDestroyStarted = resolve; });
+    h.destroy.mockImplementationOnce(() => new Promise<void>(resolve => {
+      releaseFirstDestroy = resolve;
+      markFirstDestroyStarted();
+    }));
+
+    const first = h.coordinator.prepare();
+    await firstDestroyStarted;
+    h.coordinator.resume();
+    const second = h.coordinator.prepare();
+    expect(second).not.toBe(first);
+    expect((await second).ok).toBe(true);
+    releaseFirstDestroy();
+    expect((await first).ok).toBe(false);
+    expect(h.flushRecovery).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails a close request that times out instead of leaving it pending forever', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = fixture();
+      const id = crypto.randomUUID() as DocumentId;
+      h.registry.openRecovered(recovered(id));
+      let markDestroyStarted!: () => void;
+      const destroyStarted = new Promise<void>(resolve => { markDestroyStarted = resolve; });
+      h.destroy.mockImplementationOnce(() => new Promise<void>(() => { markDestroyStarted(); }));
+
+      const pending = h.coordinator.prepare();
+      await destroyStarted;
+      await vi.advanceTimersByTimeAsync(5_000);
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      expect(result.ok ? '' : result.error.message).toContain('超时');
+      expect(h.coordinator.getSnapshot().phase).toBe('failed');
+      h.coordinator.resume();
+      expect(h.coordinator.getSnapshot().phase).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

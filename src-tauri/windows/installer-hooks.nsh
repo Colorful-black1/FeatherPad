@@ -1,24 +1,33 @@
 !include "${__FILEDIR__}\uninstall-data.nsh"
 
-; The template can force-terminate a running editor even during silent installs.
-; Refuse before any registry/data mutation and let FeatherPad flush normally.
-!macro FeatherPadRequireClosed
-  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-    !insertmacro RestartManager_StartSession $R0
-    ${If} $R0 == ""
-      SetErrorLevel 2
-      Abort "无法确认轻羽运行状态，请关闭轻羽后重试。"
-    ${EndIf}
-    !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\${MAINBINARYNAME}.exe"
+; The Tauri updater launches the NSIS package with /UPDATE after the app has
+; flushed recovery state and is exiting. The stock template's
+; CheckIfAppIsRunning handles that pass. A manual install/uninstall asks a
+; running editor to exit through WM_CLOSE so the app's normal hot-exit path can
+; flush recovery snapshots and the session before files change. Never force
+; terminate here: Tao exits immediately on WM_ENDSESSION, which would bypass
+; the frontend hot-exit path and could lose the latest unsaved input.
+!macro FeatherPadIsRunning executablePath outvar
+  !insertmacro RestartManager_StartSession $R0
+  ${If} $R0 == ""
+    StrCpy ${outvar} -1
+  ${Else}
+    !insertmacro RestartManager_RegisterFile $R0 "${executablePath}"
     ${If} $0 == 0
-      StrCpy $1 0
-      StrCpy $2 0
       System::Call 'RSTRTMGR::RmGetList(p R0, *i .r1, *i .r2, p 0, *i .r3) i .r0'
-      StrCpy $R4 $0
+      StrCpy ${outvar} $0
     ${Else}
-      StrCpy $R4 $0
+      StrCpy ${outvar} $0
     ${EndIf}
     !insertmacro RestartManager_EndSession $R0
+  ${EndIf}
+!macroend
+
+; Kept for the updater's /UPDATE uninstall pass, where the app is already
+; exiting and the installer must not start a second close handshake.
+!macro FeatherPadRequireClosed
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro FeatherPadIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" $R4
     ${If} $R4 != 0
       IfSilent +2 0
         MessageBox MB_OK|MB_ICONEXCLAMATION "轻羽仍在运行或运行状态未确认。请先保存或正常关闭所有轻羽窗口，然后重试；安装/卸载不会强制结束编辑器。"
@@ -28,13 +37,90 @@
   ${EndIf}
 !macroend
 
+; Close only after the file lock is confirmed, and wait for the process to
+; release the executable. If hot exit is blocked, let the user handle it and
+; retry in the same installer instead of forcing the process to terminate.
+!macro FeatherPadLog scope message
+  FileOpen $9 "$TEMP\FeatherPad-installer-close.log" a
+  ${If} $9 != ""
+    FileWrite $9 "[${scope}] ${message}$\r$\n"
+    FileClose $9
+  ${EndIf}
+  ClearErrors
+!macroend
+
+!macro FeatherPadCloseRunning scope binaryName waitCount silentWaitCount
+  ${IfNot} ${FileExists} "$INSTDIR\${binaryName}.exe"
+    Goto featherpad_${scope}_end
+  ${EndIf}
+
+  !insertmacro FeatherPadIsRunning "$INSTDIR\${binaryName}.exe" $R4
+  ${If} $R4 == 0
+    Goto featherpad_${scope}_end
+  ${ElseIf} $R4 != 234
+    Goto featherpad_${scope}_unknown
+  ${EndIf}
+
+  StrCpy $R6 ${waitCount}
+  IfSilent 0 +2
+    StrCpy $R6 ${silentWaitCount}
+  !insertmacro FeatherPadLog ${scope} "start rm=$R4 wait=$R6"
+  DetailPrint "检测到轻羽正在运行，正在请求安全退出..."
+  featherpad_${scope}_retry:
+    ; Fire and forget: taskkill waits for the target window, which would block
+    ; this installer thread and make Windows mark it as not responding.
+    ExecShell "open" "$SYSDIR\taskkill.exe" '/IM "${binaryName}.exe"' SW_HIDE
+    StrCpy $R7 0
+  featherpad_${scope}_wait:
+    Sleep 500
+    !insertmacro FeatherPadIsRunning "$INSTDIR\${binaryName}.exe" $R4
+    ${If} $R4 == 0
+      Goto featherpad_${scope}_end
+    ${ElseIf} $R4 != 234
+      Goto featherpad_${scope}_unknown
+    ${EndIf}
+    IntOp $R7 $R7 + 1
+    ${If} $R7 < $R6
+      Goto featherpad_${scope}_wait
+    ${EndIf}
+    !insertmacro FeatherPadLog ${scope} "timeout rm=$R4 waited=$R7"
+    IfSilent featherpad_${scope}_failed 0
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "轻羽未能在限定时间内安全退出。请处理轻羽中的保存或错误提示后点击“重试”；安装或卸载程序不会强制结束编辑器。" IDRETRY featherpad_${scope}_retry
+    Goto featherpad_${scope}_failed
+
+  featherpad_${scope}_unknown:
+    !insertmacro FeatherPadLog ${scope} "unknown rm=$R4"
+    IfSilent featherpad_${scope}_failed 0
+    MessageBox MB_OK|MB_ICONEXCLAMATION "无法确认轻羽的运行状态。请关闭轻羽后重试；安装或卸载程序不会强制结束编辑器。"
+    Goto featherpad_${scope}_failed
+
+  featherpad_${scope}_failed:
+    !insertmacro FeatherPadLog ${scope} "failed rm=$R4"
+    SetErrorLevel 2
+    Abort
+
+  featherpad_${scope}_end:
+    !insertmacro FeatherPadLog ${scope} "done rm=$R4"
+!macroend
+
+; The welcome page runs before the stock "uninstall old version" page. Closing
+; the editor there also covers upgrades whose already-installed uninstaller
+; still contains the older "refuse while running" guard.
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE FeatherPadWelcomeLeave
+Function FeatherPadWelcomeLeave
+  ; MAINBINARYNAME is defined by the template after this hook file, so this
+  ; early callback uses the fixed desktop binary name directly.
+  ${GetOptions} $CMDLINE "/UPDATE" $R0
+  ${If} ${Errors}
+    !insertmacro FeatherPadCloseRunning welcome featherpad 6 60
+    SetErrorLevel 0
+    ClearErrors
+  ${EndIf}
+FunctionEnd
+
 !macro NSIS_HOOK_PREINSTALL
-  ; The Tauri updater launches the NSIS package with /UPDATE after the app has
-  ; flushed recovery state and is exiting. The stock template's
-  ; CheckIfAppIsRunning handles that pass; only manual installs must keep the
-  ; stricter "user closed the app" guard.
   ${If} $UpdateMode <> 1
-    !insertmacro FeatherPadRequireClosed
+    !insertmacro FeatherPadCloseRunning install "${MAINBINARYNAME}" 6 60
   ${EndIf}
 !macroend
 
@@ -73,7 +159,11 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro FeatherPadRequireClosed
+  ${If} $UpdateMode == 1
+    !insertmacro FeatherPadRequireClosed
+  ${Else}
+    !insertmacro FeatherPadCloseRunning uninstall "${MAINBINARYNAME}" 6 60
+  ${EndIf}
   ${If} $UpdateMode <> 1
     StrCpy $R5 0
     !insertmacro FeatherPadRemoveManagedKey "Software\Classes\Applications\featherpad.exe" "DefaultIcon"

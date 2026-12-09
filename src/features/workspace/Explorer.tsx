@@ -6,11 +6,19 @@ import { workspace, type WorkspaceSnapshot, type WorkspaceStore } from './store'
 import { FilterRules } from './FilterRules';
 import { acceptedTransferEntries, beginWorkspacePointerDrag, canTransferEntries, consumeWorkspaceDragClick } from './drag-drop';
 import { useFileTransfer } from './use-file-transfer';
-import { dragSourcesFor, selectionRange, visibleEntries } from './selection';
+import {
+  dragSourcesFor, isOperationEntry, normalizeSelectedEntries, selectionRange,
+  selectedVisibleEntries, visibleEntries,
+} from './selection';
 import { ExplorerContextMenu, type ExplorerMenuTarget } from './ExplorerContextMenu';
 import { EntryIcon } from './FileIcon';
 
 type RequestTransfer = (sources: readonly DirectoryEntry[], target: FileRef, targetName: string, mode: TransferMode) => void;
+
+interface FileClipboard {
+  mode: 'copy' | 'cut';
+  entries: readonly DirectoryEntry[];
+}
 
 interface ExplorerProps {
   currentReference: FileRef | undefined;
@@ -18,7 +26,11 @@ interface ExplorerProps {
   onOpenInNewWindow?: ((entry: DirectoryEntry) => void) | undefined;
   onCompare?: ((entry: DirectoryEntry) => void) | undefined;
   onRenamed?: ((documents: readonly RenamedDocument[]) => void) | undefined;
-  onTrash?: ((entry: DirectoryEntry) => void) | undefined;
+  onTrash?: ((entries: readonly DirectoryEntry[]) => void) | undefined;
+  onOpenMany?: ((entries: readonly DirectoryEntry[]) => void) | undefined;
+  onCompareMany?: ((entries: readonly DirectoryEntry[]) => void) | undefined;
+  onCopyPaths?: ((entries: readonly DirectoryEntry[], relative: boolean) => void) | undefined;
+  onNotice?: ((message: string) => void) | undefined;
   onReveal?: ((entry: DirectoryEntry) => void) | undefined;
   mutationBlocked?: boolean;
   onNewText?: () => void;
@@ -48,11 +60,12 @@ interface DirectoryContentsProps {
   beginEditing: (editing: EditingEntry) => void;
   finishEditing: (focusPath?: string) => void;
   store: WorkspaceStore;
+  cutPaths: ReadonlySet<string> | null;
 }
 
 function EntryRow({
   entry, depth, parentKey, snapshot, currentReference, onOpen, requestTransfer, editing, beginEditing,
-  finishEditing, onRenamed, store,
+  finishEditing, onRenamed, store, cutPaths,
 }: {
   entry: DirectoryEntry;
   depth: number;
@@ -66,12 +79,14 @@ function EntryRow({
   finishEditing: (focusPath?: string) => void;
   onRenamed?: ((documents: readonly RenamedDocument[]) => void) | undefined;
   store: WorkspaceStore;
+  cutPaths: ReadonlySet<string> | null;
 }) {
   const expandable = entry.kind === 'directory';
   const expanded = expandable && snapshot.expanded[entry.ref.relativePath] === true;
   const current = currentReference?.grantId === entry.ref.grantId
     && currentReference.relativePath === entry.ref.relativePath;
   const selected = snapshot.selectedPaths.includes(entry.ref.relativePath);
+  const cut = cutPaths?.has(`${entry.ref.grantId}\0${entry.ref.relativePath}`) === true;
   const renaming = editing?.mode === 'rename'
     && editing.entry?.ref.relativePath === entry.ref.relativePath;
   const transferable = !['junction', 'symlink'].includes(entry.kind);
@@ -97,44 +112,99 @@ function EntryRow({
   }
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>) {
-    if (event.key === 'F2' && !expandable && !['junction', 'symlink'].includes(entry.kind)) {
+    if (event.key === 'F2' && !['junction', 'symlink'].includes(entry.kind)) {
       event.preventDefault();
       beginEditing({ mode: 'rename', parent: entry.ref, entry });
       return;
     }
-    if (event.key === 'F2' && expandable) {
-      event.preventDefault();
-      beginEditing({ mode: 'rename', parent: entry.ref, entry });
-      return;
-    }
-    if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const keys = ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', ' ', 'Enter'];
+    if (!keys.includes(event.key)) return;
     const tree = event.currentTarget.closest<HTMLElement>('[data-workspace-tree]');
     if (!tree) return;
     const rows = [...tree.querySelectorAll<HTMLButtonElement>('[role="treeitem"]')]
       .filter(row => !row.disabled);
     const index = rows.indexOf(event.currentTarget);
+    if (index < 0) return;
+    const paths = visibleEntries(snapshot).map(item => item.ref.relativePath);
+    const anchor = snapshot.selectionAnchorPath && paths.includes(snapshot.selectionAnchorPath)
+      ? snapshot.selectionAnchorPath
+      : entry.ref.relativePath;
+
+    const selectAt = (targetIndex: number, extend: boolean) => {
+      const targetPath = paths[targetIndex];
+      const target = rows[targetIndex];
+      if (!targetPath || !target) return;
+      if (extend) {
+        const range = selectionRange(paths, anchor, targetPath);
+        store.setSelection(range, targetPath, anchor);
+      } else {
+        store.setSelection([targetPath], targetPath, targetPath);
+      }
+      target.focus();
+    };
+
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (event.ctrlKey || event.metaKey) {
+        if (event.shiftKey) store.toggleSelection(entry);
+        return;
+      }
+      store.select(entry);
+      if (expandable) store.toggleDirectory(entry);
+      else onOpen(entry.ref, 'pinned');
+      return;
+    }
+    if (event.key === ' ') {
+      event.preventDefault();
+      store.select(entry);
+      if (expandable) store.toggleDirectory(entry);
+      return;
+    }
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      if (expandable && !expanded) {
+        store.select(entry);
+        store.toggleDirectory(entry);
+        return;
+      }
+      const childIndex = index + 1;
+      if (expanded && rows[childIndex]?.dataset.treeParent === entry.ref.relativePath) {
+        selectAt(childIndex, false);
+      }
+      return;
+    }
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      if (expanded) {
+        store.collapseDirectory(entry);
+        store.setSelection([entry.ref.relativePath], entry.ref.relativePath, entry.ref.relativePath);
+        return;
+      }
+      if (parentKey !== null) {
+        const parentIndex = rows.findIndex(row => row.dataset.treeKey === parentKey);
+        if (parentIndex >= 0) selectAt(parentIndex, false);
+      }
+      return;
+    }
+
+    let targetIndex = index;
+    if (event.key === 'Home') targetIndex = 0;
+    else if (event.key === 'End') targetIndex = rows.length - 1;
+    else if (event.key === 'PageUp' || event.key === 'PageDown') {
+      const scroller = event.currentTarget.closest<HTMLElement>('.explorer-scroll');
+      const rowHeight = rows[0]?.getBoundingClientRect().height || 24;
+      const page = Math.max(1, Math.floor((scroller?.clientHeight ?? rowHeight * 10) / rowHeight));
+      targetIndex += event.key === 'PageUp' ? -page : page;
+    } else {
+      targetIndex += event.key === 'ArrowUp' ? -1 : 1;
+    }
+    targetIndex = Math.max(0, Math.min(rows.length - 1, targetIndex));
     event.preventDefault();
-    if (event.key === 'ArrowRight' && expandable && !expanded) {
-      store.toggleDirectory(entry);
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey) {
+      rows[targetIndex]?.focus();
       return;
     }
-    if (event.key === 'ArrowRight' && expanded && rows[index + 1]?.dataset.treeParent === entry.ref.relativePath) {
-      rows[index + 1]?.focus();
-      return;
-    }
-    if (event.key === 'ArrowLeft' && expanded) {
-      store.collapseDirectory(entry);
-      return;
-    }
-    if (event.key === 'ArrowLeft' && parentKey !== null) {
-      rows.find(row => row.dataset.treeKey === parentKey)?.focus();
-      return;
-    }
-    const target = event.key === 'Home' ? rows[0]
-      : event.key === 'End' ? rows.at(-1)
-        : event.key === 'ArrowUp' ? rows[Math.max(0, index - 1)]
-          : rows[Math.min(rows.length - 1, index + 1)];
-    target?.focus();
+    selectAt(targetIndex, event.shiftKey);
   }
 
   return <>
@@ -152,7 +222,7 @@ function EntryRow({
       onCancel={() => finishEditing(entry.ref.relativePath)}
     /> : <button
       type="button"
-      className="tree-row"
+      className={`tree-row${cut ? ' tree-row-cut' : ''}`}
       role="treeitem"
       aria-level={depth + 1}
       aria-expanded={expandable ? expanded : undefined}
@@ -162,6 +232,7 @@ function EntryRow({
       draggable={false}
       data-tree-key={entry.ref.relativePath}
       data-tree-parent={parentKey ?? ''}
+      data-cut={cut || undefined}
       data-entry-drop-grant={expandable ? entry.ref.grantId : undefined}
       data-entry-drop-path={expandable ? entry.ref.relativePath : undefined}
       data-entry-drop-kind={expandable ? entry.kind : undefined}
@@ -169,6 +240,10 @@ function EntryRow({
       style={{ '--tree-depth': depth } as CSSProperties}
       onPointerDown={event => {
         if (!transferable || renaming) return;
+        if (!snapshot.selectedPaths.includes(entry.ref.relativePath)
+          && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          store.select(entry);
+        }
         const sources = dragSourcesFor(snapshot, entry);
         if (sources.length === 0) return;
         beginWorkspacePointerDrag(event, sources, {
@@ -206,13 +281,14 @@ function EntryRow({
       beginEditing={beginEditing}
       finishEditing={finishEditing}
       store={store}
+      cutPaths={cutPaths}
     />}
   </>;
 }
 
 function DirectoryContents({
   reference, depth, parentKey, snapshot, currentReference, onOpen, requestTransfer, editing, beginEditing,
-  finishEditing, onRenamed, store,
+  finishEditing, onRenamed, store, cutPaths,
 }: DirectoryContentsProps) {
   const record = snapshot.records[reference.relativePath];
   const creating = editing && editing.mode !== 'rename'
@@ -238,6 +314,7 @@ function DirectoryContents({
         beginEditing={beginEditing}
         finishEditing={finishEditing}
         store={store}
+        cutPaths={cutPaths}
       />
     </div>)}
     {creating && record.loaded && !record.loading && !record.error && <EntryInput
@@ -266,7 +343,7 @@ function DirectoryContents({
   </div>;
 }
 
-export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompare, onRenamed, onTrash, onReveal, onNewText, onChooseFile, onChooseFolder, onManageWorkspace, openEditors,
+export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompare, onRenamed, onTrash, onOpenMany, onCompareMany, onCopyPaths, onNotice, onReveal, onNewText, onChooseFile, onChooseFolder, onManageWorkspace, openEditors,
   mutationBlocked = false, store = workspace }: ExplorerProps) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [editing, setEditing] = useState<EditingEntry | null>(null);
@@ -277,6 +354,7 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
   const [rootCollapsed, setRootCollapsed] = useState(false);
   const [expandingAll, setExpandingAll] = useState(false);
   const [locateTick, setLocateTick] = useState(0);
+  const [clipboard, setClipboard] = useState<FileClipboard | null>(null);
   const transfer = useFileTransfer(store, onRenamed);
   const root = snapshot.root;
   const sortLabel = snapshot.sort.key === 'name'
@@ -297,13 +375,87 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
   const canCreate = Boolean(createParent && createRecord?.loaded
     && !createRecord.loading && !createRecord.error);
   const menuEntry = menuTarget?.path ? findDirectoryEntry(snapshot, menuTarget.path) : null;
+  const menuEntries = (() => {
+    if (!menuTarget?.path) return [] as DirectoryEntry[];
+    if (!snapshot.selectedPaths.includes(menuTarget.path)) return menuEntry ? [menuEntry] : [];
+    const selected = selectedVisibleEntries(snapshot);
+    return selected.length > 0 ? selected : menuEntry ? [menuEntry] : [];
+  })();
+  const menuOperable = normalizeSelectedEntries(menuEntries);
+  const menuFiles = menuEntries.filter(entry => entry.kind === 'file');
   const menuParent = menuTarget && root ? creationParent({ ...snapshot, selectedPath: menuTarget.path }) : null;
   const menuParentEntry = menuParent?.relativePath ? findDirectoryEntry(snapshot, menuParent.relativePath) : null;
   const editReason = mutationBlocked || editing ? '请先结束当前操作。' : null;
   const createReason = editReason ?? (!menuParent ? '请先打开文件夹。'
     : menuParentEntry?.isReadOnly || (menuParentEntry && menuParentEntry.kind !== 'directory') ? '此目录不支持新建。' : null);
-  const renameReason = editReason ?? (!menuEntry || ['junction', 'symlink'].includes(menuEntry.kind)
-    ? '此项目不支持修改。' : null);
+  const renameReason = editReason ?? (menuEntries.length !== 1 ? '一次只能重命名一个项目。'
+    : !menuEntry || ['junction', 'symlink'].includes(menuEntry.kind) ? '此项目不支持修改。' : null);
+  const operationReason = editReason ?? (menuOperable.length === 0 ? '选中项不支持此操作。' : null);
+  const cutPaths = clipboard?.mode === 'cut'
+    ? new Set(clipboard.entries.map(entry => `${entry.ref.grantId}\0${entry.ref.relativePath}`))
+    : null;
+
+  function pasteTarget(): FileRef | null {
+    if (!root) return null;
+    const menuFocus = menuTarget?.path ? findDirectoryEntry(snapshot, menuTarget.path) : null;
+    const primary = menuFocus ?? (snapshot.selectedPath ? findDirectoryEntry(snapshot, snapshot.selectedPath) : null);
+    if (primary?.kind === 'directory') return primary.ref;
+    if (primary) {
+      const segments = primary.ref.relativePath.split('/');
+      segments.pop();
+      return { grantId: primary.ref.grantId, relativePath: segments.join('/') };
+    }
+    return root.grant;
+  }
+
+  function targetName(target: FileRef): string {
+    if (!target.relativePath) return root?.displayName ?? '根目录';
+    return findDirectoryEntry(snapshot, target.relativePath)?.name ?? target.relativePath;
+  }
+
+  function copyEntries(entries: readonly DirectoryEntry[], mode: 'copy' | 'cut') {
+    const selected = normalizeSelectedEntries(entries);
+    if (selected.length === 0) {
+      onNotice?.('选中项中没有可复制的项目。');
+      return;
+    }
+    setClipboard({ mode, entries: selected });
+    onNotice?.(`已${mode === 'cut' ? '剪切' : '复制'} ${selected.length} 个项目。`);
+  }
+
+  function pasteEntries() {
+    if (!clipboard) return;
+    const target = pasteTarget();
+    if (!target) {
+      onNotice?.('没有可粘贴的目标文件夹。');
+      return;
+    }
+    const sources = acceptedTransferEntries(normalizeSelectedEntries(clipboard.entries), target);
+    if (sources.length === 0) {
+      onNotice?.('没有可粘贴的项目；目标不能是来源自身或其子目录。');
+      return;
+    }
+    const mode = clipboard.mode === 'cut' ? 'move' : 'copy';
+    transfer.request(sources, target, targetName(target), mode, result => {
+      if (clipboard.mode === 'cut') setClipboard(null);
+      if (result.failed.length > 0 && mode === 'copy') {
+        onNotice?.(`复制完成 ${result.succeeded.length} 项，${result.failed.length} 项失败。`);
+      }
+    });
+  }
+
+  function commandEntries(focusedPath: string | null): DirectoryEntry[] {
+    if (focusedPath && snapshot.selectedPaths.includes(focusedPath)) {
+      const selected = selectedVisibleEntries(snapshot);
+      if (selected.length > 0) return selected;
+    }
+    if (focusedPath) {
+      const focused = findDirectoryEntry(snapshot, focusedPath);
+      if (focused) return [focused];
+    }
+    return selectedVisibleEntries(snapshot);
+  }
+
 
   useEffect(() => {
     if (currentReference && currentInRoot) void store.locate(currentReference).then(located => {
@@ -395,15 +547,62 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
       x, y });
   }
 
+  function selectAllVisible() {
+    const visible = rootCollapsed ? [] : visibleEntries(snapshot);
+    const paths = visible.map(entry => entry.ref.relativePath);
+    if (paths.length === 0) return;
+    const primary = snapshot.selectedPath && paths.includes(snapshot.selectedPath)
+      ? snapshot.selectedPath : paths.at(-1)!;
+    store.setSelection(paths, primary, paths[0]!);
+  }
+
   return <section className="workspace-explorer" aria-label="文件树" tabIndex={-1} onContextMenu={showMenu} onKeyDown={event => {
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { showMenu(event); return; }
-    if (event.key !== 'Delete' || editing || mutationBlocked || !onTrash || !(event.target instanceof HTMLElement)) return;
-    const key = event.target.closest<HTMLElement>('[role="treeitem"]')?.dataset.treeKey;
-    const entry = key ? findDirectoryEntry(snapshot, key) : null;
-    if (entry && !['junction', 'symlink'].includes(entry.kind)) { event.preventDefault(); onTrash(entry); }
+    if (!(event.target instanceof HTMLElement)) return;
+    const inTree = event.target.closest('[data-workspace-tree], .tree-root-row');
+    if (!inTree) return;
+    if (event.target.closest('input, textarea, [contenteditable="true"]')) return;
+    const modifier = event.ctrlKey || event.metaKey;
+    const rowPath = event.target.closest<HTMLElement>('[role="treeitem"]')?.dataset.treeKey ?? null;
+    if (modifier && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      selectAllVisible();
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (snapshot.selectedPaths.length === 0) return;
+      event.preventDefault();
+      store.setSelection([], null, null);
+      return;
+    }
+    if (event.key === 'Delete') {
+      if (editing || mutationBlocked || !onTrash) return;
+      const targets = normalizeSelectedEntries(commandEntries(rowPath));
+      if (targets.length > 0) {
+        event.preventDefault();
+        onTrash(targets);
+      }
+      return;
+    }
+    if (modifier && (event.key.toLowerCase() === 'c' || event.key.toLowerCase() === 'x')) {
+      if (editing || mutationBlocked) return;
+      const targets = commandEntries(rowPath).filter(isOperationEntry);
+      if (targets.length === 0) return;
+      event.preventDefault();
+      copyEntries(targets, event.key.toLowerCase() === 'x' ? 'cut' : 'copy');
+      return;
+    }
+    if (modifier && event.key.toLowerCase() === 'v') {
+      if (editing || mutationBlocked || !clipboard) return;
+      event.preventDefault();
+      pasteEntries();
+    }
   }}>
     <div className="explorer-heading explorer-titlebar">
       <h2 className="sidebar-title">资源管理器</h2>
+      {snapshot.selectedPaths.length > 0 && <span className="tree-selection-count" aria-live="polite">
+        已选择 {snapshot.selectedPaths.length} 项
+      </span>}
       <div className="explorer-actions">
         {root && <button type="button" className="icon-button compact" disabled={!canCreate || !!editing}
           onClick={() => beginCreate('create-file')} aria-label="新建文件" title="新建文件">
@@ -491,6 +690,7 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
           beginEditing={beginEditing}
           finishEditing={finishEditing}
           store={store}
+          cutPaths={cutPaths}
         />
       </div>
     </>}
@@ -524,7 +724,7 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
     {transfer.view}
     {menuTarget && menuTarget.grantId === (root?.grant.grantId ?? null) && <ExplorerContextMenu
       target={menuTarget} onClose={() => setMenuTarget(null)} sections={[
-        ...(menuEntry?.kind === 'file' ? [[
+        ...(menuEntry?.kind === 'file' && menuEntries.length === 1 ? [[
           { id: 'open', title: '打开文件', run: () => onOpen(menuEntry.ref, 'pinned') },
           ...(onOpenInNewWindow ? [{ id: 'open-new-window', title: '在新窗口打开',
             run: () => onOpenInNewWindow(menuEntry) }] : []),
@@ -534,13 +734,19 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
             disabledReason: ['junction', 'symlink'].includes(menuEntry.kind) ? '链接项不支持在资源管理器中定位。' : null,
             run: () => onReveal(menuEntry) }] : []),
         ]]
-          : menuEntry?.kind === 'directory' ? [[
+          : menuEntry?.kind === 'directory' && menuEntries.length === 1 ? [[
             { id: 'expand', title: snapshot.expanded[menuEntry.ref.relativePath] ? '折叠文件夹' : '展开文件夹',
               run: () => store.toggleDirectory(menuEntry) },
             ...(onReveal ? [{ id: 'reveal', title: '在文件资源管理器中打开',
               disabledReason: ['junction', 'symlink'].includes(menuEntry.kind) ? '链接项不支持在资源管理器中定位。' : null,
               run: () => onReveal(menuEntry) }] : []),
           ]] : []),
+        ...(menuFiles.length > 1 && onOpenMany ? [[
+          { id: 'open-selected', title: `打开所选 ${menuFiles.length} 个文件`, run: () => onOpenMany(menuFiles) },
+        ]] : []),
+        ...(menuFiles.length === 2 && menuEntries.length === 2 && onCompareMany ? [[
+          { id: 'compare-selected', title: '比较所选文件', run: () => onCompareMany(menuFiles) },
+        ]] : []),
         [
           ...(onManageWorkspace ? [{ id: 'manage-workspace', title: '工作区管理…', run: onManageWorkspace }] : []),
           { id: 'filter-files', title: '文件筛选…', disabledReason: !root ? '请先打开文件夹。' : null, run: () => setFilterOpen(true) },
@@ -549,12 +755,27 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
           { id: 'create-file', title: '新建文件…', disabledReason: createReason, run: () => beginCreate('create-file', menuParent) },
           { id: 'create-directory', title: '新建文件夹…', disabledReason: createReason, run: () => beginCreate('create-directory', menuParent) },
           ...(onNewText ? [{ id: 'new-text', title: '新建未命名文本', disabledReason: editReason, run: onNewText }] : []),
+          { id: 'paste-entries', title: '粘贴', binding: 'Ctrl+V',
+            disabledReason: editReason ?? (!clipboard ? '剪贴板中没有项目。' : !pasteTarget() ? '请先打开文件夹。' : null),
+            run: pasteEntries },
         ],
+        ...(menuEntries.length > 0 ? [[
+          { id: 'copy-entries', title: '复制', binding: 'Ctrl+C', disabledReason: operationReason,
+            run: () => copyEntries(menuOperable, 'copy') },
+          { id: 'cut-entries', title: '剪切', binding: 'Ctrl+X', disabledReason: operationReason,
+            run: () => copyEntries(menuOperable, 'cut') },
+        ]] : []),
+        ...(menuEntries.length > 0 && onCopyPaths ? [[
+          { id: 'copy-path', title: '复制路径', disabledReason: !root?.displayPath ? '当前文件夹没有可用路径。' : null,
+            run: () => onCopyPaths(menuEntries, false) },
+          { id: 'copy-relative-path', title: '复制相对路径',
+            run: () => onCopyPaths(menuEntries, true) },
+        ]] : []),
         ...(menuEntry ? [[
           { id: 'rename', title: '重命名…', binding: 'F2', disabledReason: renameReason,
             run: () => beginEditing({ mode: 'rename', parent: menuEntry.ref, entry: menuEntry }) },
-          ...(onTrash ? [{ id: 'trash', title: '移至回收站', binding: 'Delete', disabledReason: renameReason,
-            run: () => onTrash(menuEntry) }] : []),
+          ...(onTrash ? [{ id: 'trash', title: '移至回收站', binding: 'Delete',
+            disabledReason: operationReason, run: () => onTrash(menuOperable) }] : []),
         ]] : []),
         [
           ...(onChooseFile ? [{ id: 'choose-file', title: '打开其他文件…', disabledReason: editReason, run: onChooseFile }] : []),
