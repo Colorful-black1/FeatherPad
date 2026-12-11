@@ -532,3 +532,25 @@ it('applies a verified move across the tree and publishes document rebindings', 
   expect(store.getSnapshot().records.target?.items[0]?.ref.relativePath).toBe('target/source.txt');
   expect(store.getSnapshot().selectedPath).toBe('target/source.txt');
 });
+
+it('updates root metadata in place without reloading the active tree', async () => {
+  const calls: string[] = [];
+  const store = new WorkspaceStore(async request => {
+    calls.push(request.ref.grantId);
+    return { ok: true, value: { items: [], nextCursor: null } };
+  });
+  const first = { grant, displayName: 'workspace' };
+  const second = { grant: { ...grant, grantId: 'second' as FileRef['grantId'] }, displayName: 'second' };
+  store.setRoot(first); await flush();
+  store.addRoot(second); await flush();
+  expect(calls).toHaveLength(2);
+
+  expect(store.updateRoot({ ...first, displayPath: 'E:/workspace', canonicalIdentity: 'a'.repeat(64) })).toBe(true);
+  expect(store.getSnapshot().roots[0]).toMatchObject({ displayName: 'workspace',
+    displayPath: 'E:/workspace', canonicalIdentity: 'a'.repeat(64) });
+  expect(store.getSnapshot().root?.grant.grantId).toBe(second.grant.grantId);
+  expect(calls).toHaveLength(2);
+  store.activateRoot(first.grant.grantId);
+  expect(store.getSnapshot().root).toMatchObject({ displayName: 'workspace', displayPath: 'E:/workspace' });
+  expect(store.updateRoot({ grant: { ...grant, grantId: 'missing' as FileRef['grantId'] }, displayName: 'missing' })).toBe(false);
+});

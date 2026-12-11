@@ -16,6 +16,7 @@ import { Outline } from './Outline';
 import { useMarkdownScroll } from './scroll-sync';
 import { ExportDialog } from './ExportDialog';
 import { loadMarkdownMode, saveMarkdownMode, type MarkdownMode } from '../../shared/ui/view-preferences';
+import { markdownDocumentIdentity, markdownViewStates, type MarkdownViewState } from './view-state';
 
 export interface MarkdownViewProps {
   registry: DocumentRegistry; id: DocumentId; autoFocus: boolean;
@@ -26,18 +27,30 @@ export interface MarkdownViewProps {
 }
 export function MarkdownView({ registry, id, autoFocus, group, dark, allowHtml, onActivate, onOpenFile }: MarkdownViewProps) {
   const root = useRef<HTMLDivElement>(null);
-  const [modePreference] = useState(loadMarkdownMode);
-  const [mode, setMode] = useState<MarkdownMode>(modePreference.value);
-  const [ratio, setRatio] = useState(50);
+  const record = registry.getDocument(id)!;
+  const identity = markdownDocumentIdentity(record);
+  const [initial] = useState(() => {
+    const fallback = loadMarkdownMode();
+    const saved = markdownViewStates.load(group, identity);
+    return {
+      mode: saved.state?.mode ?? fallback.value,
+      ratio: saved.state?.ratio ?? 50,
+      syncScroll: saved.state?.syncScroll ?? true,
+      exact: saved.exact,
+      warning: saved.warning ?? fallback.warning,
+    };
+  });
+  const [mode, setMode] = useState<MarkdownMode>(initial.mode);
+  const [ratio, setRatio] = useState(initial.ratio);
+  const ratioRef = useRef(initial.ratio);
   const [compact, setCompact] = useState(false);
-  const [notice, setNotice] = useState<string | null>(modePreference.warning);
+  const [notice, setNotice] = useState<string | null>(initial.warning);
   const [directory, setDirectory] = useState<FileRef | null>(null);
-  const [syncScroll, setSyncScroll] = useState(true);
+  const [syncScroll, setSyncScroll] = useState(initial.syncScroll);
   const [exportOpen, setExportOpen] = useState(false);
   const [loadedFrame, setLoadedFrame] = useState<string | null>(null);
   const previewFrame = useRef<HTMLIFrameElement>(null);
   const restorePreviewFocus = useRef(false);
-  const record = registry.getDocument(id)!;
   const version = record.summary.version;
   const channel = useMemo(() => `${crypto.randomUUID().replaceAll('-', '')}${id.length.toString(36)}`, [id]);
   const effectiveMode = mode === 'split' && compact ? 'read' : mode;
@@ -115,11 +128,44 @@ export function MarkdownView({ registry, id, autoFocus, group, dark, allowHtml, 
     observer.observe(root.current);
     return () => observer.disconnect();
   }, []);
+  const initialized = useRef(false);
+  const previousIdentity = useRef(identity);
+  useEffect(() => {
+    if (initialized.current) return;
+    initialized.current = true;
+    if (initial.exact) return;
+    markdownViewStates.save(group, identity, {
+      mode: initial.mode, ratio: initial.ratio, syncScroll: initial.syncScroll,
+    });
+  }, [group, identity, initial]);
+  useEffect(() => {
+    if (previousIdentity.current === identity) return;
+    const warning = markdownViewStates.save(group, identity, {
+      mode, ratio: ratioRef.current, syncScroll,
+    });
+    previousIdentity.current = identity;
+    if (warning) setNotice(warning);
+  }, [group, identity, mode, syncScroll]);
 
+  function saveViewState(partial: Partial<MarkdownViewState> = {}) {
+    const warning = markdownViewStates.save(group, identity, {
+      mode: partial.mode ?? mode,
+      ratio: partial.ratio ?? ratioRef.current,
+      syncScroll: partial.syncScroll ?? syncScroll,
+    });
+    if (warning) setNotice(warning);
+  }
+  function setRatioValue(next: number) {
+    ratioRef.current = next;
+    setRatio(next);
+  }
   function changeMode(next: MarkdownMode) {
     setMode(next);
     const warning = saveMarkdownMode(next);
-    setNotice(warning);
+    const stateWarning = markdownViewStates.save(group, identity, {
+      mode: next, ratio: ratioRef.current, syncScroll,
+    });
+    setNotice(warning ?? stateWarning);
     if (next !== 'read') requestAnimationFrame(() => {
       root.current?.querySelector<HTMLElement>('.cm-content')?.focus();
     });
@@ -140,7 +186,11 @@ export function MarkdownView({ registry, id, autoFocus, group, dark, allowHtml, 
       </div>
       <span aria-hidden="true" className="toolbar-spacer" />
       {effectiveMode === 'split' && <label className="toolbar-check"><input type="checkbox" aria-label="Markdown同步滚动"
-        checked={syncScroll} disabled={Boolean(reply?.mappingWarning)} onChange={event => setSyncScroll(event.currentTarget.checked)} />同步滚动</label>}
+        checked={syncScroll} disabled={Boolean(reply?.mappingWarning)} onChange={event => {
+          const next = event.currentTarget.checked;
+          setSyncScroll(next);
+          saveViewState({ syncScroll: next });
+        }} />同步滚动</label>}
       <button type="button" className="plain-button" disabled={record.summary.closing || record.summary.hotExitFrozen}
         onClick={() => setExportOpen(true)}>导出…</button>
     </header>
@@ -161,15 +211,19 @@ export function MarkdownView({ registry, id, autoFocus, group, dark, allowHtml, 
         onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault();
-          setRatio(value => event.key === 'Home' ? 25 : event.key === 'End' ? 75
-            : Math.max(25, Math.min(75, value + (event.key === 'ArrowLeft' ? -1 : 1))));
+          const next = event.key === 'Home' ? 25 : event.key === 'End' ? 75
+            : Math.max(25, Math.min(75, ratio + (event.key === 'ArrowLeft' ? -1 : 1)));
+          setRatioValue(next);
+          saveViewState({ ratio: next });
         }}
         onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); }}
         onPointerMove={event => {
           if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
           const bounds = event.currentTarget.parentElement!.getBoundingClientRect();
-          setRatio(Math.max(25, Math.min(75, (event.clientX - bounds.left) / bounds.width * 100)));
-        }} />}
+          setRatioValue(Math.max(25, Math.min(75, (event.clientX - bounds.left) / bounds.width * 100)));
+        }}
+        onPointerUp={() => saveViewState()}
+        onPointerCancel={() => saveViewState()} />}
       {effectiveMode !== 'source' && <section className="markdown-reading" aria-label="Markdown阅读预览"
         aria-busy={!render.state || render.state.status === 'loading'}>
         {displayedReply && <Outline headings={displayedReply.headings} onGo={scroll.go} />}

@@ -7,7 +7,7 @@ import { Shell } from '../shared/ui/Shell';
 import { MenuBar, type MenuAction, type MenuGroup } from '../shared/ui/MenuBar';
 import { CommandPalette } from '../shared/ui/CommandPalette';
 import { files } from '../bridge/files';
-import { WorkspaceRoots } from '../features/workspace/roots';
+import { hydrateRestoredRoots, WorkspaceRoots } from '../features/workspace/roots';
 import { RootList } from '../features/workspace/RootList';
 import { FavoriteList } from '../features/workspace/FavoriteList';
 import { WelcomeRecent } from '../features/workspace/WelcomeRecent';
@@ -65,7 +65,7 @@ import type { SearchScope } from '../features/search-tools/search-query';
 import { Explorer } from '../features/workspace/Explorer';
 import { RecentList } from '../features/workspace/RecentList';
 import { TrashDialog } from '../features/workspace/TrashDialog';
-import { entryDisplayPath } from '../features/workspace/file-actions';
+import { entryDisplayPath, workspaceReferenceForDisplayPath } from '../features/workspace/file-actions';
 import { workspace, type WorkspaceRoot } from '../features/workspace/store';
 import { WorkspaceSync } from '../features/workspace/sync';
 import { searchBridge, type SearchFileResult, type SearchMatch } from '../bridge/search';
@@ -78,7 +78,7 @@ import {
 import { WorkspaceSearchPanel, type WorkspaceSearchDraft } from '../features/search-tools/WorkspaceSearchPanel';
 import { WorkspaceSearchStore } from '../features/search-tools/workspace-search';
 import { ReplacePreviewDialog } from '../features/search-tools/ReplacePreviewDialog';
-import { isNativeDropEntries, type NativeDropEntry } from '../bridge/workspace';
+import { isNativeDropEntries, workspaceFiles, type NativeDropEntry } from '../bridge/workspace';
 import {
   addRecentEntry, clearRecentHistory, readRecentHistory, recentFileCandidate, recentGrantIds,
   recentHistoryItemsSetting, recentWorkspaceCandidate, removeRecentEntry, writeRecentHistory,
@@ -118,6 +118,18 @@ interface ComparisonTab {
   right: FileRef | null;
 }
 
+async function settleWithin(promises: Promise<unknown>[], timeoutMs: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      Promise.allSettled(promises),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, timeoutMs); }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export function App() {
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
   const settingsState = useSyncExternalStore(settings.subscribe, settings.getSnapshot);
@@ -149,7 +161,15 @@ export function App() {
   const primaryEditorId = tabState.primaryId ?? snapshot.activeId;
   const secondaryEditorId = tabState.secondaryId;
   const currentSource = current ? documents.getDocument(current.id)?.source : undefined;
-  const currentReference = currentSource?.ref;
+  const currentReference = useMemo(() => {
+    const reference = currentSource?.ref;
+    if (!reference) return undefined;
+    if (workspaceState.roots.some(root => root.grant.grantId === reference.grantId)) return reference;
+    return workspaceReferenceForDisplayPath(
+      workspaceState.roots,
+      currentSource.metadata.displayPath ?? current?.displayPath ?? null,
+    ) ?? reference;
+  }, [currentSource, current?.displayPath, workspaceState.roots]);
   const [navigationHistory] = useState(() => new NavigationHistory());
   const navigationAvailability = useSyncExternalStore(navigationHistory.subscribe, navigationHistory.getSnapshot);
   const [goToOpen, setGoToOpen] = useState(false);
@@ -359,10 +379,21 @@ export function App() {
     const appWindow = getCurrentWindow();
     void appWindow.onCloseRequested(async event => {
       event.preventDefault();
+      // The installer sends WM_CLOSE while it is the foreground window. Bring
+      // the hot-exit dialog forward and never let a slow font flush skip the
+      // safety handshake.
+      void appWindow.unminimize().then(() => appWindow.setFocus()).catch(() => {});
       await startupReady;
-      await settings.flushFontSize();
-      await languagePreferences.flush();
-      if (active) await hotExit.requestClose();
+      await settleWithin([
+        Promise.resolve().then(() => settings.flushFontSize()),
+        Promise.resolve().then(() => languagePreferences.flush()),
+      ], 2_000);
+      if (!active) return;
+      try {
+        await hotExit.requestClose();
+      } catch {
+        if (active) setError('安全退出流程未完成；应用保持打开，请重试或先保存全部修改。');
+      }
     }).then(unlisten => {
       if (active) unlistenClose = unlisten;
       else unlisten();
@@ -396,6 +427,7 @@ export function App() {
             );
             sources = restored.sources;
             warn(...restored.warnings);
+            warn(...await hydrateRestoredRoots(workspace));
             deferredWindowRestore = async () => {
               const warnings: string[] = [];
               const savedWindow = loaded.value.session!.windows.find(window => window.windowId === currentId)
@@ -592,6 +624,8 @@ export function App() {
   }, [rememberRecentFile, setSidebarOpen, setNotice, setActiveComparisonId]);
 
   const favorites = useFavorites(roots, openOne, rememberRecentWorkspace);
+  const favoriteFileById = favorites.addFileById;
+  const favoriteEntries = favorites.addEntries;
   const workspaceFile = useWorkspaceFile(roots, setNotice);
 
   useEffect(() => {
@@ -845,7 +879,10 @@ export function App() {
         const alreadyOpen = [current.root, ...current.roots]
           .some(root => root?.grant.grantId === target.ref.grantId);
         if (!alreadyOpen) {
-          const root = { grant: target.ref, displayName: target.displayName };
+          const inspected = await workspaceFiles.inspectRoot(target.ref);
+          const root = { grant: target.ref, displayName: target.displayName,
+            ...(inspected.ok ? { displayPath: inspected.value.displayPath,
+              canonicalIdentity: inspected.value.canonicalIdentity } : {}) };
           if (current.root || current.roots.length > 0) workspace.addRoot(root);
           else workspace.setRoot(root);
         }
@@ -989,6 +1026,13 @@ export function App() {
       case 'closeAll':
         void requestCloseBatch(documents.getSnapshot().documents.map(document => document.id));
         break;
+      case 'favorite':
+        void favoriteFileById(id).then(error => {
+          if (error) { setError(error); return; }
+          const title = documents.getDocument(id)?.summary.title;
+          setNotice(title ? `已收藏“${title}”。` : '已收藏该文件。', 'success');
+        });
+        break;
       case 'copyPath': {
         const path = documents.getDocument(id)?.summary.displayPath;
         if (!path) { setNotice('未保存的文档没有磁盘路径。'); return; }
@@ -1006,7 +1050,7 @@ export function App() {
         });
         break;
     }
-  }, [openInNewWindow, requestClose, requestCloseBatch, setError, setNotice]);
+  }, [favoriteFileById, openInNewWindow, requestClose, requestCloseBatch, setError, setNotice]);
 
   const saveCurrent = useCallback(async () => {
     if (saveAll.getSnapshot().phase === 'running' || saveAll.getSnapshot().phase === 'cancelling') return;
@@ -1464,6 +1508,13 @@ export function App() {
     );
   }, [setError, setNotice, workspaceState.root]);
 
+  const addFavoriteEntries = useCallback((entries: readonly DirectoryEntry[]) => {
+    void favoriteEntries(entries).then(error => {
+      if (error) { setError(error); return; }
+      setNotice(entries.length === 1 ? `已收藏“${entries[0]!.name}”。` : `已收藏 ${entries.length} 个文件。`, 'success');
+    });
+  }, [favoriteEntries, setError, setNotice]);
+
   const commandActions = useMemo<AppCommandActions>(() => ({
     'file.new': newFile, 'window.new': async () => {
       const result = await desktopBridge.createWindow();
@@ -1705,6 +1756,7 @@ export function App() {
             onCompareMany={compareEntries}
             onOpenMany={entries => void openTreeEntries(entries)}
             onCopyPaths={copyEntryPaths}
+            onFavorite={addFavoriteEntries}
             onNotice={message => setNotice(message)}
             onManageWorkspace={() => showSidebarView('workspace')}
             onReveal={revealWorkspaceEntry}

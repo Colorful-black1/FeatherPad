@@ -29,10 +29,14 @@ async function openTree(page: Page) {
       if (command === 'open_document') {
         const ref = args.ref as { grantId: string; relativePath: string };
         const name = ref.relativePath.split('/').at(-1)!;
-        return ok({ documentId: ref.relativePath, ref, metadata: { displayPath: `E:/multi-operations/${ref.relativePath}`,
+        return ok({ documentId: ref.relativePath, canonicalIdentity: 'd'.repeat(64), ref,
+          metadata: { displayPath: `E:/multi-operations/${ref.relativePath}`,
           sizeBytes: 4, modifiedAt: '2026-12-07T00:00:00Z', isReadOnly: false, diskRevision: 'a'.repeat(64) },
         format: { encoding: 'utf-8', bom: 'none', lineEnding: 'lf' }, warnings: [], mode: 'normal',
         content: { kind: 'text', text: name, newlineMap: { documentVersion: 0, endings: [] } } });
+      }
+      if (command === 'choose_files') {
+        return ok({ grants: [{ grantId: 'external-grant', relativePath: 'alpha.txt' }], failures: [] });
       }
       if (command === 'get_trash_impact') {
         const request = args as { ref: { relativePath: string } };
@@ -159,6 +163,18 @@ test('Web mock: open selected opens every selected file', async ({ page }) => {
   await expect(page.getByRole('tab')).toHaveCount(2);
   await expect(page.getByRole('tab', { name: 'alpha.txt', exact: true })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'gamma.txt', exact: true })).toBeVisible();
+});
+
+test('Web mock: an externally opened file inside the workspace can be located', async ({ page }) => {
+  const tree = await openTree(page);
+  await page.getByRole('button', { name: '打开文件', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'alpha.txt', exact: true })).toBeVisible();
+  const locate = page.getByRole('button', { name: '定位当前文件', exact: true });
+  await expect(locate).toBeEnabled();
+  await expect(locate).toHaveAttribute('title', '定位当前文件');
+  await expect(tree.getByRole('treeitem', { name: 'alpha.txt', exact: true })).toHaveAttribute('aria-current', 'page');
+  await locate.click();
+  await expect(page.getByRole('tab', { name: 'alpha.txt', exact: true })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('Web mock: keyboard selection supports Shift range, Ctrl+A and Escape', async ({ page }) => {

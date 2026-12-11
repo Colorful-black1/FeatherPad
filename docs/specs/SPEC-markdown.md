@@ -45,7 +45,7 @@ type ExportOptions = {
 };
 ```
 
-注册 `setMode(documentId,mode)`、`render(RenderRequest)`、`resolveResource(scopeId,url)`、`exportDocument(ExportOptions)`、`cancel(requestId)`；统一Result/AppError并附 `STALE_RENDER`、`BLOCKED_RESOURCE`、`EXPORT_FAILED`、`PDF_BACKEND_UNAVAILABLE`。输出错误不含正文。模式属于视图状态（同文档可一组源码一组阅读），正文共享；渲染/导出必须冻结具体bufferVersion，异步旧结果丢弃。导出读取dirty当前缓冲，不要求先保存，但相对资源路径不明的无标题文档须先选资源基目录或导出缺图占位，不能猜cwd。
+注册 `setMode(documentId,mode)`、`render(RenderRequest)`、`resolveResource(scopeId,url)`、`exportDocument(ExportOptions)`、`cancel(requestId)`；统一Result/AppError并附 `STALE_RENDER`、`BLOCKED_RESOURCE`、`EXPORT_FAILED`、`PDF_BACKEND_UNAVAILABLE`。输出错误不含正文。模式属于视图状态（同文档可一组源码一组阅读），按编辑组和文档身份保存在本地视图偏好中，重启后恢复；全局模式只作为新文档默认值，正文共享；渲染/导出必须冻结具体bufferVersion，异步旧结果丢弃。导出读取dirty当前缓冲，不要求先保存，但相对资源路径不明的无标题文档须先选资源基目录或导出缺图占位，不能猜cwd。
 
 ## 三模式与结构（F-MD-001/002/003/005/008/011）
 

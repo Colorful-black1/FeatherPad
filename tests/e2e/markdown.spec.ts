@@ -36,6 +36,40 @@ test('Markdown three modes share the CodeMirror buffer and undo, render GFM, and
   expect(errors).toEqual([]);
 });
 
+test('Markdown mode is remembered per tab and survives switching documents', async ({ page }) => {
+  await page.goto('/');
+  async function createMarkdown() {
+    await page.getByRole('button', { name: '新建文本', exact: true }).click();
+    await (await documentOptions(page)).getByRole('combobox', { name: '语言模式', exact: true }).selectOption('markdown');
+    await resumeEditing(page);
+  }
+
+  await createMarkdown();
+  const modes = page.getByRole('group', { name: '主编辑组 Markdown视图' });
+  await modes.getByRole('button', { name: '阅读', exact: true }).click();
+
+  await createMarkdown();
+  await modes.getByRole('button', { name: '分屏', exact: true }).click();
+
+  await createMarkdown();
+  await modes.getByRole('button', { name: '源码', exact: true }).click();
+
+  await page.getByRole('tab', { name: '无标题 1', exact: true }).click();
+  await expect(modes.getByRole('button', { name: '阅读', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.markdown-reading')).toBeVisible();
+  await expect(page.locator('.cm-content')).toBeHidden();
+
+  await page.getByRole('tab', { name: '无标题 2', exact: true }).click();
+  await expect(modes.getByRole('button', { name: '分屏', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.markdown-reading')).toBeVisible();
+  await expect(page.locator('.cm-content')).toBeVisible();
+
+  await page.getByRole('tab', { name: '无标题 3', exact: true }).click();
+  await expect(modes.getByRole('button', { name: '源码', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.markdown-reading')).toHaveCount(0);
+  await expect(page.locator('.cm-content')).toBeVisible();
+});
+
 test('Markdown preview isolates scripts and IPC, blocks remote images, and replaces old versions', async ({ page }) => {
   const externalRequests: string[] = [];
   page.on('request', request => { if (request.url().startsWith('https://example.com/')) externalRequests.push(request.url()); });

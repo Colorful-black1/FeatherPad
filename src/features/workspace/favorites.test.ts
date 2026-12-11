@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { FileRef } from '../../shared/contracts/files';
 import { mutateFavorites, readFavorites } from './favorites';
-import { recentWorkspaceCandidate } from './recent';
+import { recentTreeFileCandidate, recentWorkspaceCandidate } from './recent';
 
 it('keeps custom names and order independently of history while repairing references', () => {
   const first = recentWorkspaceCandidate({ grantId: 'first', relativePath: '' } as FileRef, 'first');
@@ -18,6 +18,24 @@ it('keeps custom names and order independently of history while repairing refere
   expect(readFavorites(value).map(entry => entry.name)).toEqual(['second']);
   value = mutateFavorites(value, { kind: 'clear' });
   expect(readFavorites(value)).toEqual([]);
+});
+
+it('merges a tree favorite with the same opened file and preserves its custom name', () => {
+  const ref = { grantId: 'tree-root', relativePath: 'folder/file.txt' } as FileRef;
+  const tree = recentTreeFileCandidate(ref, 'file.txt', 'E:/tree-root/folder/file.txt',
+    '2026-11-03T00:00:00.000Z');
+  let value = mutateFavorites(undefined, { kind: 'add', candidate: tree });
+  const id = readFavorites(value)[0]!.id;
+  value = mutateFavorites(value, { kind: 'rename', id, name: '我的文件' });
+  value = mutateFavorites(value, { kind: 'add', candidate: { ...tree, canonicalIdentity: 'a'.repeat(64) } });
+  const entries = readFavorites(value);
+  expect(entries).toHaveLength(1);
+  expect(entries[0]).toMatchObject({
+    name: '我的文件',
+    canonicalIdentity: 'a'.repeat(64),
+    ref,
+    displayPath: 'E:/tree-root/folder/file.txt',
+  });
 });
 
 it('rejects damaged, unknown-version and over-budget data without overwriting or truncating it', () => {

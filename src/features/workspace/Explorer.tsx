@@ -30,6 +30,7 @@ interface ExplorerProps {
   onOpenMany?: ((entries: readonly DirectoryEntry[]) => void) | undefined;
   onCompareMany?: ((entries: readonly DirectoryEntry[]) => void) | undefined;
   onCopyPaths?: ((entries: readonly DirectoryEntry[], relative: boolean) => void) | undefined;
+  onFavorite?: ((entries: readonly DirectoryEntry[]) => void) | undefined;
   onNotice?: ((message: string) => void) | undefined;
   onReveal?: ((entry: DirectoryEntry) => void) | undefined;
   mutationBlocked?: boolean;
@@ -343,7 +344,7 @@ function DirectoryContents({
   </div>;
 }
 
-export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompare, onRenamed, onTrash, onOpenMany, onCompareMany, onCopyPaths, onNotice, onReveal, onNewText, onChooseFile, onChooseFolder, onManageWorkspace, openEditors,
+export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompare, onRenamed, onTrash, onOpenMany, onCompareMany, onCopyPaths, onFavorite, onNotice, onReveal, onNewText, onChooseFile, onChooseFolder, onManageWorkspace, openEditors,
   mutationBlocked = false, store = workspace }: ExplorerProps) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [editing, setEditing] = useState<EditingEntry | null>(null);
@@ -764,6 +765,11 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
             run: () => copyEntries(menuOperable, 'copy') },
           { id: 'cut-entries', title: '剪切', binding: 'Ctrl+X', disabledReason: operationReason,
             run: () => copyEntries(menuOperable, 'cut') },
+        ]] : []),
+        ...(menuFiles.length > 0 && onFavorite ? [[
+          { id: 'favorite', title: menuFiles.length === 1 ? '收藏文件' : `收藏所选 ${menuFiles.length} 个文件`,
+            disabledReason: menuEntries.length !== menuFiles.length ? '只能收藏文件。' : null,
+            run: () => onFavorite(menuFiles) },
         ]] : []),
         ...(menuEntries.length > 0 && onCopyPaths ? [[
           { id: 'copy-path', title: '复制路径', disabledReason: !root?.displayPath ? '当前文件夹没有可用路径。' : null,

@@ -32,7 +32,10 @@ export function mutateFavorites(value: JsonValue | undefined, action: FavoriteAc
   else if (action.kind === 'add' || action.kind === 'rebind') {
     const candidate = action.candidate;
     const existing = action.kind === 'rebind' ? entries.find(entry => entry.id === action.id)
-      : entries.find(entry => entry.kind === candidate.kind && entry.canonicalIdentity === candidate.canonicalIdentity);
+      : entries.find(entry => entry.kind === candidate.kind
+        && (entry.canonicalIdentity === candidate.canonicalIdentity
+          || (entry.ref.grantId === candidate.ref.grantId
+            && entry.ref.relativePath === candidate.ref.relativePath)));
     const next: Favorite = { id: `${candidate.kind}:${candidate.canonicalIdentity}`, kind: candidate.kind,
       canonicalIdentity: candidate.canonicalIdentity, ref: { ...candidate.ref }, name: existing?.name ?? candidate.title.slice(0, 128),
       displayPath: candidate.displayPath };

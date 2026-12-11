@@ -3,7 +3,7 @@ import type { DocumentId } from '../../shared/contracts/files';
 import { ExplorerContextMenu } from '../workspace/ExplorerContextMenu';
 import type { DocumentSummary } from './documents';
 
-export type TabMenuAction = 'close' | 'newWindow' | 'closeOthers' | 'closeRight' | 'closeAll' | 'copyPath' | 'reveal';
+export type TabMenuAction = 'close' | 'newWindow' | 'closeOthers' | 'closeRight' | 'closeAll' | 'favorite' | 'copyPath' | 'reveal';
 
 export interface ComparisonTabSummary {
   id: string;
@@ -271,6 +271,8 @@ export function TabStrip({ documents, activeId, previewId, busy, onSelect, onPin
             run: () => onTabAction('closeAll', menuDocument.id) },
         ],
         [
+          { id: 'favorite', title: '收藏此文件', disabledReason: menuDocument.displayPath ? null : '未保存的文档没有磁盘路径。',
+            run: () => onTabAction('favorite', menuDocument.id) },
           { id: 'copy-path', title: '复制路径', disabledReason: menuDocument.displayPath ? null : '未保存的文档没有磁盘路径。',
             run: () => onTabAction('copyPath', menuDocument.id) },
           { id: 'reveal', title: '在文件资源管理器中显示', disabledReason: menuDocument.displayPath && !menuDocument.missing ? null

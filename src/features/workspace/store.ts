@@ -174,6 +174,19 @@ export class WorkspaceStore {
     this.roots = [...this.roots, root]; this.activateRoot(root.grant.grantId); return true;
   }
 
+  /** Fills in metadata learned later (for example after restoring a session). */
+  updateRoot(root: WorkspaceRoot) {
+    const index = this.roots.findIndex(item => item.grant.grantId === root.grant.grantId);
+    if (index < 0) return false;
+    const next: WorkspaceRoot = { ...this.roots[index]!, ...root };
+    this.roots = this.roots.map((item, current) => current === index ? next : item);
+    const cached = this.rootStates.get(next.grant.grantId);
+    if (cached) this.rootStates.set(next.grant.grantId, { ...cached, root: next });
+    if (this.root?.grant.grantId === next.grant.grantId) this.root = next;
+    this.publish();
+    return true;
+  }
+
   reorderRoots(ids: readonly string[]) {
     if (ids.length !== this.roots.length || new Set(ids).size !== ids.length) return false;
     const roots = ids.map(id => this.roots.find(root => root.grant.grantId === id));
@@ -688,7 +701,7 @@ export class WorkspaceStore {
     for (let index = 0; index < segments.length; index++) {
       const record = await this.ensureDirectory(parent);
       if (!record || !isCurrent()) return false;
-      const entry = await this.findEntry(parent, segments[index]!);
+      const entry = await this.findEntry(parent, segments[index]!, true);
       if (!isCurrent()) return false;
       if (!entry) {
         this.rootError = `无法定位“${reference.relativePath}”；目录可能已被外部修改。`;
@@ -737,10 +750,12 @@ export class WorkspaceStore {
     return record?.loaded ? record : null;
   }
 
-  private async findEntry(parent: FileRef, name: string): Promise<DirectoryEntry | undefined> {
+  private async findEntry(parent: FileRef, name: string, caseInsensitive = false): Promise<DirectoryEntry | undefined> {
     let record = this.records.get(parent.relativePath);
     while (record) {
-      const found = record.items.find(entry => entry.name === name);
+      const found = record.items.find(entry => caseInsensitive
+        ? entry.name.toLowerCase() === name.toLowerCase()
+        : entry.name === name);
       if (found || !record.nextCursor) return found;
       const result = await this.load(parent, true);
       if (!result?.ok) return undefined;

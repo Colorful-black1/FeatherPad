@@ -2,10 +2,10 @@ import { EditorState } from '@codemirror/state';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   DiscardRecoveryRequest, DocumentId, LoadedRecoveryEntry, ResultEnvelope,
+  SessionClearResult, SessionSaveResult,
 } from '../../shared/contracts/files';
 import { DocumentRegistry } from '../editor/documents';
 import type { RecoveryCoordinator } from '../editor/recovery';
-import type { SessionCoordinator } from './session';
 import { HotExitCoordinator } from './hot-exit';
 
 function recovered(id: DocumentId, version = 2): LoadedRecoveryEntry {
@@ -46,9 +46,13 @@ function fixture() {
   const session = {
     start: vi.fn(() => () => {}),
     stop: vi.fn(),
-    flush: vi.fn(async () => ({ ok: true as const, value: { saved: true as const, persistedAt: '2026-11-02T00:00:00Z' } })),
-    clear: vi.fn(async () => ({ ok: true as const, value: { cleared: true as const } })),
-  } as unknown as Pick<SessionCoordinator, 'start' | 'stop' | 'flush' | 'clear'>;
+    flush: vi.fn(async (): Promise<ResultEnvelope<SessionSaveResult>> => ({
+      ok: true, value: { saved: true, persistedAt: '2026-11-02T00:00:00Z' },
+    })),
+    clear: vi.fn(async (): Promise<ResultEnvelope<SessionClearResult>> => ({
+      ok: true, value: { cleared: true },
+    })),
+  };
   const discard = vi.fn(async (request: DiscardRecoveryRequest): Promise<ResultEnvelope<{ documentId: DocumentId; throughVersion: number; discarded: true }>> => ({
     ok: true,
     value: { ...request, discarded: true },
@@ -59,12 +63,14 @@ function fixture() {
       ok: true, value: { removed: true },
     }),
   );
+  const countWindows = vi.fn(async () => 2);
+  const exitApp = vi.fn(async () => {});
   const coordinator = new HotExitCoordinator(
-    registry, recovery, session, discard, destroy, removeWindowSession,
+    registry, recovery, session, discard, destroy, removeWindowSession, countWindows, exitApp,
   );
   return {
     registry, recovery, flushRecovery, session, discard, destroy,
-    removeWindowSession, coordinator,
+    removeWindowSession, countWindows, exitApp, coordinator,
   };
 }
 
@@ -83,8 +89,76 @@ describe('HotExitCoordinator', () => {
     ]);
     expect(h.session.flush).toHaveBeenCalledTimes(1);
     expect(h.removeWindowSession).toHaveBeenCalledTimes(1);
+    expect(h.countWindows).toHaveBeenCalledTimes(1);
     expect(h.destroy).toHaveBeenCalledTimes(1);
+    expect(h.exitApp).not.toHaveBeenCalled();
     expect(h.registry.getDocument(first)?.state.facet(EditorState.readOnly)).toBe(true);
+  });
+
+  it('uses the normal window destroy path for the only window', async () => {
+    const h = fixture();
+    h.countWindows.mockResolvedValueOnce(1);
+
+    expect((await h.coordinator.prepare()).ok).toBe(true);
+    expect(h.destroy).toHaveBeenCalledTimes(1);
+    expect(h.exitApp).not.toHaveBeenCalled();
+    expect(h.coordinator.getSnapshot().phase).toBe('idle');
+  });
+
+  it('ends the last-window process when the window destroy acknowledgement stalls', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = fixture();
+      h.countWindows.mockResolvedValueOnce(1);
+      h.destroy.mockImplementationOnce(() => new Promise<void>(() => {}));
+
+      const pending = h.coordinator.prepare();
+      await vi.advanceTimersByTimeAsync(5_000);
+      const result = await pending;
+      expect(result.ok).toBe(true);
+      expect(h.exitApp).toHaveBeenCalledTimes(1);
+      expect(h.coordinator.getSnapshot().phase).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends the process when a stalled destroy leaves only this window', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = fixture();
+      h.countWindows.mockResolvedValueOnce(2).mockResolvedValueOnce(1);
+      h.destroy.mockImplementationOnce(() => new Promise<void>(() => {}));
+
+      const pending = h.coordinator.prepare();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await pending).ok).toBe(true);
+      expect(h.countWindows).toHaveBeenCalledTimes(2);
+      expect(h.exitApp).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not end the process when the user returns while destroy is timing out', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = fixture();
+      h.countWindows.mockResolvedValueOnce(1);
+      h.destroy.mockImplementationOnce(() => new Promise<void>(() => {}));
+
+      const pending = h.coordinator.prepare();
+      await vi.advanceTimersByTimeAsync(4_000);
+      h.coordinator.resume();
+      await vi.advanceTimersByTimeAsync(1_000);
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      expect(result.ok ? '' : result.error.code).toBe('CANCELLED');
+      expect(h.exitApp).not.toHaveBeenCalled();
+      expect(h.coordinator.getSnapshot().phase).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('flushes recovery and session for an update without removing the window session or destroying the window', async () => {
@@ -224,7 +298,7 @@ describe('HotExitCoordinator', () => {
     expect(h.coordinator.getSnapshot().phase).toBe('failed');
   });
 
-  it('does not restart hot exit for repeated native close requests while the failure dialog is open', async () => {
+  it('retries the hot exit when a native close request arrives after a failure', async () => {
     const h = fixture();
     const id = crypto.randomUUID() as DocumentId;
     h.registry.openRecovered(recovered(id));
@@ -235,9 +309,11 @@ describe('HotExitCoordinator', () => {
 
     expect((await h.coordinator.prepare()).ok).toBe(false);
     const flushesBefore = h.flushRecovery.mock.calls.length;
-    expect((await h.coordinator.requestClose()).ok).toBe(false);
-    expect(h.flushRecovery).toHaveBeenCalledTimes(flushesBefore);
-    expect(h.coordinator.getSnapshot().phase).toBe('failed');
+    h.flushRecovery.mockResolvedValueOnce({ ok: true, value: null });
+    expect((await h.coordinator.requestClose()).ok).toBe(true);
+    expect(h.flushRecovery).toHaveBeenCalledTimes(flushesBefore + 1);
+    expect(h.destroy).toHaveBeenCalledTimes(1);
+    expect(h.coordinator.getSnapshot().phase).toBe('idle');
   });
 
   it('invalidates a pending exit when the user returns to the editor', async () => {
@@ -303,6 +379,88 @@ describe('HotExitCoordinator', () => {
       expect(h.coordinator.getSnapshot().phase).toBe('failed');
       h.coordinator.resume();
       expect(h.coordinator.getSnapshot().phase).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('turns a stalled recovery flush into a retryable failure instead of preparing forever', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = fixture();
+      const id = crypto.randomUUID() as DocumentId;
+      h.registry.openRecovered(recovered(id));
+      h.flushRecovery.mockImplementationOnce(() => new Promise(() => {}));
+
+      const pending = h.coordinator.prepare();
+      await vi.advanceTimersByTimeAsync(4_000);
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      expect(result.ok ? '' : result.error.message).toContain('恢复副本写入超时');
+      expect(h.coordinator.getSnapshot()).toMatchObject({ phase: 'failed', failedDocumentIds: [id] });
+      expect(h.registry.getDocument(id)?.summary.hotExitFrozen).toBe(true);
+      h.coordinator.resume();
+      expect(h.registry.getDocument(id)?.summary.hotExitFrozen).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('turns a stalled session flush into a retryable failure', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = fixture();
+      h.registry.openRecovered(recovered(crypto.randomUUID() as DocumentId));
+      h.session.flush.mockImplementationOnce(() => new Promise(() => {}));
+
+      const pending = h.coordinator.prepare();
+      await vi.advanceTimersByTimeAsync(4_000);
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      expect(result.ok ? '' : result.error.message).toContain('会话清单保存超时');
+      expect(h.coordinator.getSnapshot().phase).toBe('failed');
+      h.coordinator.resume();
+      expect(h.coordinator.getSnapshot().phase).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('turns a stalled window-session removal into a retryable failure', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = fixture();
+      h.registry.openRecovered(recovered(crypto.randomUUID() as DocumentId));
+      h.removeWindowSession.mockImplementationOnce(() => new Promise(() => {}));
+
+      const pending = h.coordinator.prepare();
+      await vi.advanceTimersByTimeAsync(3_000);
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      expect(result.ok ? '' : result.error.message).toContain('窗口会话清理超时');
+      expect(h.coordinator.getSnapshot().phase).toBe('failed');
+      expect(h.destroy).not.toHaveBeenCalled();
+      h.coordinator.resume();
+      expect(h.coordinator.getSnapshot().phase).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds prepareForUpdate when the session flush stalls', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = fixture();
+      h.registry.openRecovered(recovered(crypto.randomUUID() as DocumentId));
+      h.session.flush.mockImplementationOnce(() => new Promise(() => {}));
+
+      const pending = h.coordinator.prepareForUpdate();
+      await vi.advanceTimersByTimeAsync(4_000);
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      expect(result.ok ? '' : result.error.message).toContain('会话清单保存超时');
+      expect(h.coordinator.getSnapshot().phase).toBe('idle');
+      expect(h.registry.getSnapshot().documents.every(document => !document.hotExitFrozen)).toBe(true);
     } finally {
       vi.useRealTimers();
     }

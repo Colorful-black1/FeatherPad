@@ -106,6 +106,35 @@ export function recentFileCandidate(document: RecentFileSource, openedAt = new D
   return fromOpenDocument(document, openedAt);
 }
 
+/**
+ * A tree entry has no native file identity until it is opened. Use a stable
+ * bounded identity derived from its grant and relative path so repeated
+ * favorites from the tree merge instead of duplicating.
+ */
+function treeIdentity(ref: FileRef): string {
+  let hash = 0xcbf29ce484222325n;
+  for (const character of `${ref.grantId}\0${ref.relativePath}`) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(character.codePointAt(0)!)) * 0x100000001b3n);
+  }
+  return `tree:${hash.toString(16).padStart(16, '0')}`;
+}
+
+export function recentTreeFileCandidate(ref: FileRef, title: string, displayPath: string,
+  openedAt = new Date().toISOString()): RecentCandidate {
+  if (!isTimestamp(openedAt)) throw new Error('最近记录时间无效。');
+  const safeDisplayPath = displayPath.slice(0, MAX_DISPLAY_PATH_LENGTH);
+  const safeTitle = (title.trim() || safeDisplayPath.split(/[\\/]/).pop() || safeDisplayPath)
+    .slice(0, MAX_TITLE_LENGTH);
+  return {
+    kind: 'file',
+    canonicalIdentity: treeIdentity(ref),
+    ref: { ...ref },
+    title: safeTitle,
+    displayPath: safeDisplayPath,
+    lastOpenedAt: openedAt,
+  };
+}
+
 export function recentWorkspaceCandidate(
   grant: FileRef,
   displayName: string,

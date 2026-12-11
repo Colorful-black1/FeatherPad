@@ -3,7 +3,8 @@ import type { FileRef, OpenDocument } from '../../shared/contracts/files';
 import type { JsonValue } from '../../shared/contracts/settings';
 import {
   addRecentEntry, clearRecentHistory, MAX_RECENT_ENTRIES, readRecentHistory, recentFileCandidate,
-  recentGrantIds, recentWorkspaceCandidate, removeRecentEntry, writeRecentHistory, type RecentCandidate,
+  recentGrantIds, recentTreeFileCandidate, recentWorkspaceCandidate, removeRecentEntry, writeRecentHistory,
+  type RecentCandidate,
 } from './recent';
 
 const grantId = '11111111-1111-4111-8111-111111111111' as FileRef['grantId'];
@@ -88,4 +89,19 @@ it('rejects malformed, over-limit and future data without manufacturing entries'
     schemaVersion: 1,
     entries: Array.from({ length: MAX_RECENT_ENTRIES + 1 }, () => stored),
   } as unknown as JsonValue)).toEqual([]);
+});
+
+it('builds a stable bounded identity for a file that has not been opened yet', () => {
+  const ref = { grantId, relativePath: 'deep/folder/file.txt' } as FileRef;
+  const first = recentTreeFileCandidate(ref, 'file.txt', 'E:\\fixtures\\deep\\folder\\file.txt',
+    '2026-11-02T00:00:00.000Z');
+  const second = recentTreeFileCandidate(ref, 'file.txt', 'E:\\fixtures\\deep\\folder\\file.txt',
+    '2026-11-02T00:00:01.000Z');
+  const other = recentTreeFileCandidate({ ...ref, relativePath: 'deep/folder/other.txt' },
+    'other.txt', 'E:\\fixtures\\deep\\folder\\other.txt', '2026-11-02T00:00:00.000Z');
+  expect(first.canonicalIdentity).toBe(second.canonicalIdentity);
+  expect(first.canonicalIdentity).not.toBe(other.canonicalIdentity);
+  expect(first.canonicalIdentity.length).toBeLessThanOrEqual(128);
+  expect(first).toMatchObject({ kind: 'file', ref, title: 'file.txt',
+    displayPath: 'E:\\fixtures\\deep\\folder\\file.txt' });
 });

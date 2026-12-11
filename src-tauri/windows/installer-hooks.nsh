@@ -49,7 +49,18 @@
   ClearErrors
 !macroend
 
+; The editor normalizes and focuses its own hot-exit dialog when it receives
+; WM_CLOSE. Activating the process window here makes that dialog visible while
+; the installer waits instead of hiding it behind the installer window.
+!macro FeatherPadActivate scope binaryName
+  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "$$p = Get-Process -Name ${binaryName} -ErrorAction SilentlyContinue | Where-Object { $$_.MainWindowHandle -ne 0 } | Select-Object -First 1; if ($$p) { [void](New-Object -ComObject WScript.Shell).AppActivate($$p.Id) }"'
+  Pop $R8
+  !insertmacro FeatherPadLog ${scope} "activate result=$R8"
+!macroend
+
 !macro FeatherPadCloseRunning scope binaryName waitCount silentWaitCount
+  StrCpy $R5 0
+  StrCpy $R7 0
   ${IfNot} ${FileExists} "$INSTDIR\${binaryName}.exe"
     Goto featherpad_${scope}_end
   ${EndIf}
@@ -62,19 +73,32 @@
   ${EndIf}
 
   StrCpy $R6 ${waitCount}
-  IfSilent 0 +2
+  StrCpy $R8 0
+  IfSilent 0 +3
     StrCpy $R6 ${silentWaitCount}
-  !insertmacro FeatherPadLog ${scope} "start rm=$R4 wait=$R6"
+    StrCpy $R8 1
+  !insertmacro FeatherPadLog ${scope} "start rm=$R4 wait=$R6 silent=$R8"
   DetailPrint "检测到轻羽正在运行，正在请求安全退出..."
   featherpad_${scope}_retry:
-    ; Fire and forget: taskkill waits for the target window, which would block
-    ; this installer thread and make Windows mark it as not responding.
+    IntOp $R5 $R5 + 1
+    !insertmacro FeatherPadIsRunning "$INSTDIR\${binaryName}.exe" $R4
+    ${If} $R4 == 0
+      !insertmacro FeatherPadLog ${scope} "closed before attempt=$R5"
+      Goto featherpad_${scope}_end
+    ${ElseIf} $R4 != 234
+      Goto featherpad_${scope}_unknown
+    ${EndIf}
+    !insertmacro FeatherPadLog ${scope} "attempt=$R5 rm=$R4"
+    !insertmacro FeatherPadActivate ${scope} "${binaryName}"
+    ; Fire and forget: taskkill without /F posts WM_CLOSE to the editor so its
+    ; normal hot-exit path can flush recovery snapshots and the session.
     ExecShell "open" "$SYSDIR\taskkill.exe" '/IM "${binaryName}.exe"' SW_HIDE
     StrCpy $R7 0
   featherpad_${scope}_wait:
     Sleep 500
     !insertmacro FeatherPadIsRunning "$INSTDIR\${binaryName}.exe" $R4
     ${If} $R4 == 0
+      !insertmacro FeatherPadLog ${scope} "closed after=$R7 attempt=$R5"
       Goto featherpad_${scope}_end
     ${ElseIf} $R4 != 234
       Goto featherpad_${scope}_unknown
@@ -83,9 +107,15 @@
     ${If} $R7 < $R6
       Goto featherpad_${scope}_wait
     ${EndIf}
-    !insertmacro FeatherPadLog ${scope} "timeout rm=$R4 waited=$R7"
+    !insertmacro FeatherPadLog ${scope} "timeout rm=$R4 waited=$R7 attempt=$R5"
     IfSilent featherpad_${scope}_failed 0
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "轻羽未能在限定时间内安全退出。请处理轻羽中的保存或错误提示后点击“重试”；安装或卸载程序不会强制结束编辑器。" IDRETRY featherpad_${scope}_retry
+    !insertmacro FeatherPadActivate ${scope} "${binaryName}"
+    !insertmacro FeatherPadIsRunning "$INSTDIR\${binaryName}.exe" $R4
+    ${If} $R4 == 0
+      !insertmacro FeatherPadLog ${scope} "closed during activation attempt=$R5"
+      Goto featherpad_${scope}_end
+    ${EndIf}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "轻羽未能在限定时间内安全退出。安装或卸载程序不会强制结束编辑器。$\r$\n$\r$\n请切换到轻羽窗口处理“安全退出”提示：可以重试、全部另存或返回编辑器继续工作。处理后再点击“重试”。$\r$\n$\r$\n安装器日志：$TEMP\FeatherPad-installer-close.log" IDRETRY featherpad_${scope}_retry
     Goto featherpad_${scope}_failed
 
   featherpad_${scope}_unknown:
@@ -95,12 +125,12 @@
     Goto featherpad_${scope}_failed
 
   featherpad_${scope}_failed:
-    !insertmacro FeatherPadLog ${scope} "failed rm=$R4"
+    !insertmacro FeatherPadLog ${scope} "failed rm=$R4 attempts=$R5"
     SetErrorLevel 2
     Abort
 
   featherpad_${scope}_end:
-    !insertmacro FeatherPadLog ${scope} "done rm=$R4"
+    !insertmacro FeatherPadLog ${scope} "done rm=$R4 attempts=$R5"
 !macroend
 
 ; The welcome page runs before the stock "uninstall old version" page. Closing
@@ -112,7 +142,7 @@ Function FeatherPadWelcomeLeave
   ; early callback uses the fixed desktop binary name directly.
   ${GetOptions} $CMDLINE "/UPDATE" $R0
   ${If} ${Errors}
-    !insertmacro FeatherPadCloseRunning welcome featherpad 6 60
+    !insertmacro FeatherPadCloseRunning welcome featherpad 40 60
     SetErrorLevel 0
     ClearErrors
   ${EndIf}
@@ -120,7 +150,7 @@ FunctionEnd
 
 !macro NSIS_HOOK_PREINSTALL
   ${If} $UpdateMode <> 1
-    !insertmacro FeatherPadCloseRunning install "${MAINBINARYNAME}" 6 60
+    !insertmacro FeatherPadCloseRunning install "${MAINBINARYNAME}" 40 60
   ${EndIf}
 !macroend
 
@@ -162,7 +192,7 @@ FunctionEnd
   ${If} $UpdateMode == 1
     !insertmacro FeatherPadRequireClosed
   ${Else}
-    !insertmacro FeatherPadCloseRunning uninstall "${MAINBINARYNAME}" 6 60
+    !insertmacro FeatherPadCloseRunning uninstall "${MAINBINARYNAME}" 40 60
   ${EndIf}
   ${If} $UpdateMode <> 1
     StrCpy $R5 0

@@ -35,6 +35,42 @@ export function entryDisplayPath(root: WorkspaceRoot | null, entry: DirectoryEnt
   return `${base.replace(/[\\/]+$/, '')}${separator}${entry.ref.relativePath.split('/').join(separator)}`;
 }
 
+function normalizeDisplayPath(value: string): string {
+  return value
+    .replace(/^\\\\\?\\UNC\\/i, '\\\\')
+    .replace(/^\\\\\?\\/, '')
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '');
+}
+
+/**
+ * Maps a native file display path back to an authorized workspace root. Opening
+ * a file from Explorer uses a file-level grant, so its grant id cannot be
+ * compared with the root grant directly.
+ */
+export function workspaceReferenceForDisplayPath(
+  roots: readonly WorkspaceRoot[],
+  displayPath: string | null | undefined,
+): FileRef | null {
+  if (!displayPath) return null;
+  const target = normalizeDisplayPath(displayPath);
+  if (!target) return null;
+  const targetLower = target.toLowerCase();
+  let match: { root: WorkspaceRoot; relativePath: string } | null = null;
+  for (const root of roots) {
+    if (!root.displayPath) continue;
+    const base = normalizeDisplayPath(root.displayPath);
+    if (!base) continue;
+    const baseLower = base.toLowerCase();
+    if (!targetLower.startsWith(`${baseLower}/`)) continue;
+    if (match && normalizeDisplayPath(match.root.displayPath ?? '').length >= base.length) continue;
+    const relativePath = target.slice(base.length + 1);
+    if (!relativePath) continue;
+    match = { root, relativePath };
+  }
+  return match ? { grantId: match.root.grant.grantId, relativePath: match.relativePath } : null;
+}
+
 export function creationParent(snapshot: WorkspaceSnapshot): FileRef | null {
   const root = snapshot.root;
   if (!root) return null;

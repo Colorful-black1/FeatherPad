@@ -3,6 +3,32 @@ import { workspaceFiles } from '../../bridge/workspace';
 import type { RenamedDocument, ResultEnvelope } from '../../shared/contracts/files';
 import type { WorkspaceRoot, WorkspaceStore } from './store';
 
+/**
+ * Session manifests only persist root ids and labels. Re-inspect restored roots
+ * so display paths (copy path, favorites and drag targets) survive a restart.
+ */
+export async function hydrateRestoredRoots(
+  store: Pick<WorkspaceStore, 'getSnapshot' | 'updateRoot'>,
+  transport: Pick<typeof workspaceFiles, 'inspectRoot'> = workspaceFiles,
+): Promise<string[]> {
+  const warnings: string[] = [];
+  for (const root of store.getSnapshot().roots) {
+    if (root.displayPath) continue;
+    try {
+      const inspected = await transport.inspectRoot(root.grant);
+      if (!inspected.ok) {
+        warnings.push(`工作区“${root.displayName}”的绝对路径未能恢复：${inspected.error.message}`);
+        continue;
+      }
+      store.updateRoot({ ...root, displayPath: inspected.value.displayPath,
+        canonicalIdentity: inspected.value.canonicalIdentity });
+    } catch {
+      warnings.push(`工作区“${root.displayName}”的绝对路径未能恢复，请重新打开文件夹。`);
+    }
+  }
+  return warnings;
+}
+
 export class WorkspaceRoots {
   constructor(private readonly store: WorkspaceStore,
     private readonly remap: (documents: readonly RenamedDocument[]) => void | Promise<void>,
