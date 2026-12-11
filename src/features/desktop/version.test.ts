@@ -13,7 +13,7 @@ describe('application version', () => {
       .match(/name = "featherpad"\r?\nversion = "([^"]+)"/)?.[1];
 
     expect(new Set([packageVersion, tauriVersion, cargoVersion, lockVersion]))
-      .toEqual(new Set(['1.0.0']));
-    expect(__APP_VERSION__).toBe('1.0.0');
+      .toEqual(new Set(['1.0.1']));
+    expect(__APP_VERSION__).toBe('1.0.1');
   });
 });

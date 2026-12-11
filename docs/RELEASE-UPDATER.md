@@ -1,6 +1,6 @@
 # 更新签名密钥与发布流程
 
-本文记录轻羽 FeatherPad 安装版的 Tauri 更新签名密钥生成、公钥配置、GitHub Secrets 设置、本地签名构建和 Tag 发布流程。适用于当前 `1.0.0` 及后续版本。
+本文记录轻羽 FeatherPad 安装版的 Tauri 更新签名密钥生成、公钥配置、GitHub Secrets 设置、本地签名构建和 Tag 发布流程。适用于当前 `1.0.1` 及后续版本。
 
 ## 1. 适用范围与安全边界
 
@@ -162,8 +162,8 @@ Remove-Variable secure
 
 Tag 规则：
 
-- 推荐使用完整版本 Tag，例如 `v1.0.0`。
-- `v1.0` 会按 `1.0.0` 处理；`v1.0.1` 在应用版本仍为 `1.0.0` 时会被拒绝。
+- 推荐使用完整版本 Tag，例如 `v1.0.1`。
+- `v1.0` 会按 `1.0.0` 处理；Tag 版本数值必须与应用版本一致，例如应用版本为 `1.0.1` 时不能推送 `v1.0.0`。
 - 普通分支 push 不会触发发布；只有 `v*` Tag 或手动 `workflow_dispatch` 会构建。
 
 推送代码和 Tag：
@@ -171,8 +171,8 @@ Tag 规则：
 ```powershell
 git push origin main
 
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
 Tag 推送后，`.github/workflows/build.yml` 会：
@@ -214,14 +214,14 @@ https://github.com/Colorful-black1/FeatherPad/releases/latest/download/latest.js
 
 ### 应用内验证
 
-- 设置 → 系统 → 关于应显示 `v1.0.0`，且不再显示“自动更新尚未启用”。
+- 设置 → 系统 → 关于应显示 `v1.0.1`，且不再显示“自动更新尚未启用”。
 - 发布新版本后，安装版启动时自动检查；发现更新后顶部出现更新按钮。
 - 便携版不会自动安装，应提示手动下载。
 
 ### 发布状态验证
 
 ```powershell
-gh release view v1.0.0 --repo Colorful-black1/FeatherPad
+gh release view v1.0.1 --repo Colorful-black1/FeatherPad
 gh secret list --repo Colorful-black1/FeatherPad
 ```
 
