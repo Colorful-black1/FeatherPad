@@ -1750,7 +1750,7 @@ export function App() {
       sidebar={<div className="sidebar-stack sidebar-workbench">
         {workspacePanelsReady ? <>
           <div id="sidebar-explorer" className="sidebar-view resource-view" hidden={sidebarView !== 'explorer'}>
-          <Explorer currentReference={currentReference} onOpen={(reference, intent) => void openTreeFile(reference, intent ?? 'pinned')}
+          <Explorer currentReference={currentReference} autoLocate={settingsState.settings.explorerAutoLocate} onOpen={(reference, intent) => void openTreeFile(reference, intent ?? 'pinned')}
             onOpenInNewWindow={openTreeEntryInNewWindow}
             onCompare={entry => void compareWith(entry)}
             onCompareMany={compareEntries}

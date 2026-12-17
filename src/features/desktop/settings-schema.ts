@@ -20,6 +20,7 @@ export interface Settings {
   whitespaceMode: 'none' | 'current' | 'all';
   folding: boolean;
   autoSave: boolean;
+  explorerAutoLocate: boolean;
   markdownAllowHtml: boolean;
   recentHistoryEnabled: boolean;
   globalLaunchEnabled: boolean;
@@ -38,7 +39,7 @@ export interface SettingsDiagnostic { key: string; source: SettingSource; messag
 export const defaultSettings: Readonly<Settings> = Object.freeze({
   theme: 'system', fontFamily: 'Cascadia Mono', fontSize: 14, lineHeight: 1.85,
   tabSize: 4, insertSpaces: true, wordWrap: true, lineNumbers: true, highlightActiveLine: true,
-  whitespaceMode: 'none', folding: true, markdownAllowHtml: false,
+  whitespaceMode: 'none', folding: true, markdownAllowHtml: false, explorerAutoLocate: false,
   recentHistoryEnabled: true, autoSave: false, globalLaunchEnabled: false, globalLaunchShortcut: 'Ctrl+Shift+Space',
 });
 export const settingDefinitions: readonly SettingDefinition[] = [
@@ -58,6 +59,8 @@ export const settingDefinitions: readonly SettingDefinition[] = [
     description: '纯文本模式没有可折叠语法，不显示折叠栏。' },
   { key: 'autoSave', label: '自动保存已命名文件', keywords: 'auto save 自动 保存 空闲', group: 'editor', kind: 'boolean',
     description: '默认关闭。空闲1500ms后保存；冲突或失败时暂停。无标题仅写恢复快照，设置预览期间不自动保存。' },
+  { key: 'explorerAutoLocate', label: '自动定位文件树当前文件', keywords: 'explorer file tree locate follow current file 资源管理器 文件树 定位 自动 当前文件', group: 'editor', kind: 'boolean',
+    description: '默认关闭。开启后切换文档时自动展开并选中文件树中的当前文件；关闭时需点击“定位当前文件”。' },
   { key: 'recentHistoryEnabled', label: '记录最近打开', keywords: 'privacy recent history 最近 文件 工作区 隐私', group: 'privacy', kind: 'boolean' },
   { key: 'globalLaunchEnabled', label: '启用系统全局唤起', keywords: 'privacy shortcut global activation show focus 全局 快捷键 唤起 窗口', group: 'privacy', kind: 'boolean',
     description: '默认关闭。仅用于显示并聚焦轻羽窗口，不把普通应用快捷键注册为全局键；保存后生效。' },

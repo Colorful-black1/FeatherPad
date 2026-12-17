@@ -114,6 +114,8 @@ T114.c2设置分类决策（2026-11-02）：分类使用tablist/tab/tabpanel、�
 
 T114整项状态（2026-11-02）：d1上述键盘导航、设置分类/取消、字号持久化和正常退出恢复通过相关真实Release，标签/设置相关原生回归通过。d2同一Release在实际Windows 11 build26100通过125/150/200%系统DPI、深浅高对比和减少动效，讲述人取得状态/dirty关闭风险/Tab模式/分类与返回/主动读取计数/自动错误等8条实际播报。系统偏好已恢复；未捕获的瞬时公告不作已验证承诺。F-DESK-010已在M1范围通过，后续新功能及Windows10继续按阶段验收；证据和准确边界见PROGRESS与[M1验收](../acceptance/M1.md)。
 
+后续设置页补充：新增默认关闭的用户设置`explorerAutoLocate`；设置页右上角提供“关闭设置”按钮（等同取消并还原预览），Esc 保留；对话框固定高度，分类栏或内容区超出时各自滚动。
+
 F-DESK-013除安装版的GitHub更新检查外默认无网络请求：启动时及用户手动检查时读取`https://github.com/Colorful-black1/FeatherPad/releases/latest/download/latest.json`，仅发送通用更新器请求，不上传正文/路径/使用记录；检查失败静默并保持离线编辑。更新包必须通过Tauri签名校验，安装器使用passive模式，只允许安装版自动安装。CSP限制脚本/连接/资源，Tauri capability最小化且按窗口区分，预览窗口无IPC。Rust入口验证payload/path/revision/资源scope，不因前端已校验而省略；工作区内容和配置不可信。仅用户动作后的安全外部链接交系统浏览器。内置字体/高亮/formatter离线；断网新建/打开/保存/搜索/格式化/导出可用。
 
 F-DESK-012待验证性能目标，参考目标机4核/8GiB/SSD、Windows11，并在Windows10回归；开发机i5-12600KF/32GB/Win11仅作开发基准，不代表目标机通过。采样10次取p95，冷启动单列：冷启动≤1.5s，1MiB文本暖打开≤300ms，正常键入p95≤50ms，大文件只读首屏≤1s；空闲主进程+所属WebView2合计私有工作集≤180MiB、30秒CPU均值≤1%；1万文件100MiB搜索首批≤500ms/总≤5s，取消≤250ms；应用压缩分发包≤25MiB目标（runtime另计）。以上全部是目标非实测。测试报告注明CPU/系统/runtime/杀毒/电源状态/样本。

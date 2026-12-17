@@ -22,6 +22,7 @@ interface FileClipboard {
 
 interface ExplorerProps {
   currentReference: FileRef | undefined;
+  autoLocate?: boolean;
   onOpen: (reference: FileRef, intent?: 'preview' | 'pinned') => void;
   onOpenInNewWindow?: ((entry: DirectoryEntry) => void) | undefined;
   onCompare?: ((entry: DirectoryEntry) => void) | undefined;
@@ -344,7 +345,7 @@ function DirectoryContents({
   </div>;
 }
 
-export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompare, onRenamed, onTrash, onOpenMany, onCompareMany, onCopyPaths, onFavorite, onNotice, onReveal, onNewText, onChooseFile, onChooseFolder, onManageWorkspace, openEditors,
+export function Explorer({ currentReference, autoLocate = false, onOpen, onOpenInNewWindow, onCompare, onRenamed, onTrash, onOpenMany, onCompareMany, onCopyPaths, onFavorite, onNotice, onReveal, onNewText, onChooseFile, onChooseFolder, onManageWorkspace, openEditors,
   mutationBlocked = false, store = workspace }: ExplorerProps) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [editing, setEditing] = useState<EditingEntry | null>(null);
@@ -459,10 +460,13 @@ export function Explorer({ currentReference, onOpen, onOpenInNewWindow, onCompar
 
 
   useEffect(() => {
-    if (currentReference && currentInRoot) void store.locate(currentReference).then(located => {
-      if (located) setRootCollapsed(false);
+    if (!autoLocate || !currentReference || !currentInRoot) return;
+    void store.locate(currentReference).then(located => {
+      if (!located) return;
+      setRootCollapsed(false);
+      setLocateTick(value => value + 1);
     });
-  }, [currentReference, currentInRoot, store]);
+  }, [autoLocate, currentReference, currentInRoot, store]);
 
   useEffect(() => {
     if (!snapshot.selectedPath) return;

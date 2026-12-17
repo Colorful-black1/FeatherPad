@@ -126,8 +126,15 @@ export function SettingsDialog({ coordinator, onClose, onShortcuts, suspended = 
 
   return <dialog ref={dialog} className="settings-dialog" aria-labelledby="settings-title"
     onCancel={event => { event.preventDefault(); if (!busy) cancel(); }}>
-    <header><h2 id="settings-title">设置</h2><label className="settings-search">搜索设置
-      <input ref={search} type="search" value={query} onChange={event => setQuery(event.currentTarget.value)} placeholder="主题、字体、缩进…" /></label></header>
+    <header>
+      <div className="settings-header-row">
+        <h2 id="settings-title">设置</h2>
+        <button type="button" className="icon-button settings-close" aria-label="关闭设置" title="关闭设置"
+          disabled={busy} onClick={cancel}>×</button>
+      </div>
+      <label className="settings-search">搜索设置
+        <input ref={search} type="search" value={query} onChange={event => setQuery(event.currentTarget.value)} placeholder="主题、字体、缩进…" /></label>
+    </header>
     <div className="settings-content">
       <nav aria-label="设置分类">
         <div ref={categories} role="tablist" aria-label="设置分类" aria-orientation={horizontal ? 'horizontal' : 'vertical'} className="settings-tabs">

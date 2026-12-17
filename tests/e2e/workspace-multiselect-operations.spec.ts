@@ -1,8 +1,8 @@
 import { menuItem } from '../ui-actions';
 import { expect, test, type Page } from './test-fixture';
 
-async function openTree(page: Page) {
-  await page.addInitScript(() => {
+async function openTree(page: Page, initialSettings: Record<string, unknown> = {}) {
+  await page.addInitScript((initialSettings: Record<string, unknown>) => {
     const grant = { grantId: 'multi-operations-grant', relativePath: '' };
     const entry = (name: string, kind: 'file' | 'directory' = 'file', relativePath = name) => ({
       id: relativePath, name, kind, ref: { ...grant, relativePath },
@@ -17,7 +17,7 @@ async function openTree(page: Page) {
     const ok = (value: unknown) => ({ ok: true, value });
     Reflect.set(window, '__TAURI_INTERNALS__', { invoke: async (command: string, args: Record<string, unknown>) => {
       calls.push({ command, args });
-      if (command === 'load_settings') return ok({ schemaVersion: 1, version: 1, revision: 'a'.repeat(64), settings: {}, warning: null });
+      if (command === 'load_settings') return ok({ schemaVersion: 1, version: 1, revision: 'a'.repeat(64), settings: initialSettings, warning: null });
       if (command === 'load_workspace_settings') return ok({ settings: {}, revision: null, warning: null });
       if (command === 'choose_folder') return ok({ grant, displayName: 'multi-operations' });
       if (command === 'inspect_workspace_root') return ok({ ref: grant, displayName: 'multi-operations',
@@ -74,7 +74,7 @@ async function openTree(page: Page) {
       if (command === 'stop_watch') return ok({ stopped: true });
       throw new Error(`Unexpected command ${command}`);
     } });
-  });
+  }, initialSettings);
   await page.goto('/');
   await (await menuItem(page, '打开文件夹')).click();
   const tree = page.locator('[data-workspace-tree]');
@@ -169,12 +169,24 @@ test('Web mock: an externally opened file inside the workspace can be located', 
   const tree = await openTree(page);
   await page.getByRole('button', { name: '打开文件', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'alpha.txt', exact: true })).toBeVisible();
+  const alpha = tree.getByRole('treeitem', { name: 'alpha.txt', exact: true });
   const locate = page.getByRole('button', { name: '定位当前文件', exact: true });
   await expect(locate).toBeEnabled();
   await expect(locate).toHaveAttribute('title', '定位当前文件');
-  await expect(tree.getByRole('treeitem', { name: 'alpha.txt', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(alpha).toHaveAttribute('aria-current', 'page');
+  await expect(alpha).toHaveAttribute('aria-selected', 'false');
   await locate.click();
+  await expect(alpha).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('tab', { name: 'alpha.txt', exact: true })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('Web mock: explorer auto locate selects the active workspace file only when enabled', async ({ page }) => {
+  const tree = await openTree(page, { explorerAutoLocate: true });
+  await page.getByRole('button', { name: '打开文件', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'alpha.txt', exact: true })).toBeVisible();
+  const alpha = tree.getByRole('treeitem', { name: 'alpha.txt', exact: true });
+  await expect(alpha).toHaveAttribute('aria-current', 'page');
+  await expect(alpha).toHaveAttribute('aria-selected', 'true');
 });
 
 test('Web mock: keyboard selection supports Shift range, Ctrl+A and Escape', async ({ page }) => {

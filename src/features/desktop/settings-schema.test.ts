@@ -19,6 +19,14 @@ it('keeps restricted Markdown HTML off by default and disallows workspace opt-in
   expect(mergeSettings({ markdownAllowHtml: true }).settings.markdownAllowHtml).toBe(true);
 });
 
+it('keeps explorer auto locate off by default and disallows workspace opt-in', () => {
+  expect(defaultSettings.explorerAutoLocate).toBe(false);
+  const workspace = mergeSettings({}, { explorerAutoLocate: true });
+  expect(workspace.settings.explorerAutoLocate).toBe(false);
+  expect(workspace.diagnostics).toContainEqual(expect.objectContaining({ key: 'explorerAutoLocate', source: 'workspace' }));
+  expect(mergeSettings({ explorerAutoLocate: true }).settings.explorerAutoLocate).toBe(true);
+});
+
 it('invalid values fall back by layer while unknown and invalid fields remain exportable', () => {
   const raw = { fontSize: -4, theme: 'future', tabSize: 2, future: { a: true } };
   const result = mergeSettings(raw, { tabSize: 3 }, { lineHeight: 999 });

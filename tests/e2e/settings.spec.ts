@@ -60,6 +60,49 @@ test('shortcut management preserves the settings draft and searching privacy fin
   await expect(page.locator('.document-view .cm-scroller')).toHaveCSS('font-size', '14px');
 });
 
+test('settings close button reverts preview and returns focus to the opener', async ({ page }) => {
+  const origin = page.getByRole('button', { name: '打开设置', exact: true });
+  await origin.click();
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true });
+  await dialog.getByRole('spinbutton', { name: '编辑字号', exact: true }).fill('22');
+  await expect(page.locator('.document-view .cm-scroller')).toHaveCSS('font-size', '22px');
+  await dialog.getByRole('button', { name: '关闭设置', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(origin).toBeFocused();
+  await expect(page.locator('.document-view .cm-scroller')).toHaveCSS('font-size', '14px');
+});
+
+test('explorer auto locate defaults off and saves when enabled', async ({ page }) => {
+  await page.getByRole('button', { name: '打开设置', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true });
+  const toggle = dialog.getByRole('checkbox', { name: '自动定位文件树当前文件', exact: true });
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await dialog.getByRole('button', { name: '保存设置', exact: true }).click();
+  await expect(dialog.getByRole('status')).toContainText('设置已保存');
+  const profile = await page.evaluate(() => (Reflect.get(window, 'settingsFixture') as { get: () => { settings: Record<string, unknown> } }).get());
+  expect(profile.settings.explorerAutoLocate).toBe(true);
+});
+
+test('settings dialog keeps a stable height across categories and scrolls overflowing fields', async ({ page }) => {
+  await page.getByRole('button', { name: '打开设置', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true });
+  const height = async () => (await dialog.boundingBox())?.height ?? 0;
+  const allHeight = await height();
+  expect(allHeight).toBeGreaterThan(0);
+  for (const name of ['外观', '编辑器', '隐私', '系统']) {
+    const tab = dialog.getByRole('tab', { name, exact: true });
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    expect(Math.abs((await height()) - allHeight)).toBeLessThan(1);
+  }
+  await dialog.getByRole('tab', { name: '全部', exact: true }).click();
+  const fields = dialog.locator('.settings-fields');
+  const overflow = await fields.evaluate(element => ({ scrollHeight: element.scrollHeight, clientHeight: element.clientHeight }));
+  expect(overflow.scrollHeight).toBeGreaterThan(overflow.clientHeight);
+  await expect(dialog.getByRole('button', { name: '保存设置', exact: true })).toBeInViewport();
+});
+
 test('the editor font picker keeps every installed font available after a selection', async ({ page }) => {
   await page.getByRole('button', { name: '打开设置', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '设置', exact: true });
