@@ -103,6 +103,35 @@ test('Web search: replacing one result resumes at the following match', async ({
   await expect(findBar.locator('.find-result')).toContainText('2/2');
 });
 
+test('Web search: editing elsewhere keeps the editor selection while explicit navigation locates', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '新建文本', exact: true }).click();
+  const editor = page.locator('.cm-content');
+  await editor.focus();
+  await page.keyboard.insertText('needle alpha needle');
+  await page.keyboard.press('Control+f');
+  const findBar = page.locator('.find-bar');
+  await findBar.getByRole('textbox', { name: '查找内容' }).fill('needle');
+  await expect(findBar.locator('.find-result')).toContainText('2 处');
+  await expect(page.locator('.cm-searchMatch')).toHaveCount(2);
+
+  await editor.focus();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.insertText(' needle');
+  await expect(findBar.locator('.find-result')).toContainText('3 处');
+  await expect(page.locator('.cm-searchMatch')).toHaveCount(3);
+  await page.keyboard.press('Backspace');
+  await expect(editor).toHaveText('needle alpha needle needl');
+  await expect(findBar.locator('.find-result')).toContainText('2 处');
+  await expect(page.locator('.cm-searchMatch')).toHaveCount(2);
+
+  await findBar.getByRole('button', { name: '下一个匹配' }).click();
+  await expect(findBar.locator('.find-result')).toContainText('2/2');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Backspace');
+  await expect(editor).toHaveText('needle alpha  needl');
+});
+
 test('Web search: a new query terminates stale worker work promptly', async ({ page }) => {
   await page.addInitScript(() => {
     const text = `${'a'.repeat(200_000)}b`;

@@ -49,6 +49,11 @@ export function FindBar({ registry, id, version, readOnlyReason, open, request, 
   const replaceDetails = useRef<HTMLDetailsElement>(null);
   const workerRequest = useRef(0);
   const pendingMatchOffset = useRef<number | null>(null);
+  const locatePending = useRef(false);
+  const lastContext = useRef<string | null>(null);
+  const lastQueryContext = useRef<string | null>(null);
+  const previousMatches = useRef<{ key: string; matches: readonly SearchMatch[] } | null>(null);
+  const currentIndexRef = useRef(0);
   const [pattern, setPattern] = useState('');
   const [replacement, setReplacement] = useState('');
   const [isRegex, setRegex] = useState(false);
@@ -87,23 +92,51 @@ export function FindBar({ registry, id, version, readOnlyReason, open, request, 
   }, [open, request, requestToken]);
 
   useEffect(() => {
+    if (!open) {
+      locatePending.current = false;
+      pendingMatchOffset.current = null;
+      return;
+    }
+    locatePending.current = true;
+  }, [open, id]);
+
+  useEffect(() => {
     if (!open) return;
     const requestId = ++workerRequest.current;
     const workerQuery: SearchQuery = { pattern, isRegex, isCaseSensitive, isWholeWord };
     const workerScope = scopeEnabled ? { from: scope.from, to: scope.to } : null;
     const workerSignature = signature(id, version, workerQuery, workerScope);
+    const workerContext = JSON.stringify([id, workerQuery, workerScope]);
+    const queryContext = JSON.stringify([id, workerQuery]);
+    const contextChanged = lastContext.current !== workerContext;
+    const queryChanged = lastQueryContext.current !== queryContext;
+    lastContext.current = workerContext;
+    lastQueryContext.current = queryContext;
+    if (contextChanged) previousMatches.current = null;
     if (!pattern) {
+      locatePending.current = false;
+      pendingMatchOffset.current = null;
       registry.highlightSearch(id, []);
       return;
     }
     const state = registry.getDocument(id)?.state;
-    if (!state) return;
+    if (!state) {
+      locatePending.current = false;
+      return;
+    }
+    if (queryChanged || (contextChanged && !scopeWasReset)) {
+      pendingMatchOffset.current = null;
+      locatePending.current = true;
+    }
     const text = state.doc.toString();
     registry.highlightSearch(id, []);
     const worker = new Worker(new URL('../../workers/find.worker.ts', import.meta.url), { type: 'module' });
     const watchdog = window.setTimeout(() => {
       if (requestId !== workerRequest.current) return;
       worker.terminate();
+      pendingMatchOffset.current = null;
+      locatePending.current = false;
+      previousMatches.current = null;
       setScan({
         signature: workerSignature, version, matches: [], truncated: false,
         error: { message: '查找超过时间预算，请缩小范围或提高正则限定', index: 0 },
@@ -113,26 +146,49 @@ export function FindBar({ registry, id, version, readOnlyReason, open, request, 
       if (event.data.requestId !== requestId) return;
       window.clearTimeout(watchdog);
       if (!event.data.result.ok) {
+        pendingMatchOffset.current = null;
+        locatePending.current = false;
+        previousMatches.current = null;
         setScan({ signature: workerSignature, version, matches: [], truncated: false, error: event.data.result.error });
         registry.highlightSearch(id, []);
         return;
       }
+      const matches = event.data.result.matches;
       setScan({
         signature: workerSignature, version,
-        matches: event.data.result.matches,
+        matches,
         truncated: event.data.result.truncated,
         error: null,
       });
       const preferred = pendingMatchOffset.current;
       pendingMatchOffset.current = null;
-      const preferredIndex = preferred === null ? -1
-        : event.data.result.matches.findIndex(match => match.from >= preferred);
-      setCurrentIndex(preferredIndex >= 0 ? preferredIndex : 0);
+      let nextIndex = 0;
+      if (preferred !== null) {
+        const preferredIndex = matches.findIndex(match => match.from >= preferred);
+        nextIndex = preferredIndex >= 0 ? preferredIndex : 0;
+      } else {
+        const previous = previousMatches.current;
+        if (previous?.key === workerContext && previous.matches.length > 0 && matches.length > 0) {
+          const previousIndex = Math.min(currentIndexRef.current, previous.matches.length - 1);
+          const anchor = previous.matches[previousIndex]?.from ?? 0;
+          let distance = Infinity;
+          for (const [index, match] of matches.entries()) {
+            const candidate = Math.abs(match.from - anchor);
+            if (candidate < distance) { distance = candidate; nextIndex = index; }
+          }
+        }
+      }
+      previousMatches.current = { key: workerContext, matches };
+      currentIndexRef.current = nextIndex;
+      setCurrentIndex(nextIndex);
       setActionError(null);
     };
     worker.onerror = event => {
       if (requestId !== workerRequest.current) return;
       window.clearTimeout(watchdog);
+      pendingMatchOffset.current = null;
+      locatePending.current = false;
+      previousMatches.current = null;
       setScan({
         signature: workerSignature, version, matches: [], truncated: false,
         error: { message: event.message || '本地查找服务不可用', index: 0 },
@@ -144,33 +200,49 @@ export function FindBar({ registry, id, version, readOnlyReason, open, request, 
       window.clearTimeout(watchdog);
       worker.terminate();
     };
-  }, [open, id, version, pattern, isRegex, isCaseSensitive, isWholeWord, scopeEnabled, scope.from, scope.to, registry]);
+  }, [open, id, version, pattern, isRegex, isCaseSensitive, isWholeWord, scopeEnabled, scopeWasReset, scope.from, scope.to, registry]);
 
   useEffect(() => {
-    if (!freshScan || freshScan.error || freshScan.matches.length === 0) {
+    if (!freshScan) return;
+    if (freshScan.error || freshScan.matches.length === 0) {
       registry.highlightSearch(id, []);
+      locatePending.current = false;
       return;
     }
     const index = Math.min(currentIndex, freshScan.matches.length - 1);
     registry.highlightSearch(id, freshScan.matches.map((match, matchIndex) => ({
       from: match.from, to: match.to, current: matchIndex === index,
     })));
+    if (!locatePending.current) return;
+    locatePending.current = false;
     const match = freshScan.matches[index];
     if (match) registry.selectRange(id, match.from, match.to, false);
   }, [freshScan, currentIndex, id, registry]);
 
   function close() {
+    locatePending.current = false;
+    pendingMatchOffset.current = null;
     onClose();
     queueMicrotask(() => registry.focus(id));
+  }
+
+  function locateMatch(index: number) {
+    if (!freshScan || freshScan.error || freshScan.matches.length === 0) return;
+    const bounded = Math.max(0, Math.min(freshScan.matches.length - 1, index));
+    const match = freshScan.matches[bounded];
+    if (!match) return;
+    currentIndexRef.current = bounded;
+    setCurrentIndex(bounded);
+    registry.selectRange(id, match.from, match.to, false);
   }
 
   function navigate(direction: -1 | 1) {
     if (!freshScan || freshScan.error || freshScan.matches.length === 0) return;
     const count = freshScan.matches.length;
-    const next = currentIndex + direction;
+    const next = currentIndexRef.current + direction;
     if (next < 0 || next >= count) setStatus(direction > 0 ? '已环绕到第一处匹配' : '已环绕到最后一处匹配');
     else setStatus(null);
-    setCurrentIndex((next + count) % count);
+    locateMatch((next + count) % count);
   }
 
   function replaceCurrent(all: boolean) {
@@ -210,12 +282,21 @@ export function FindBar({ registry, id, version, readOnlyReason, open, request, 
       pendingMatchOffset.current = selectedIndex + 1 < freshScan.matches.length && nextMatch
         ? nextMatch.from + currentChange.insert.length - (currentChange.to - currentChange.from)
         : nextMatch?.from ?? 0;
+      locatePending.current = true;
+    } else {
+      pendingMatchOffset.current = null;
+      locatePending.current = false;
     }
     const result = registry.replaceRanges(id, version, selected);
     if (!result.ok) {
       pendingMatchOffset.current = null;
+      locatePending.current = false;
       setActionError(result.error.message);
       return;
+    }
+    if (!all && result.value.version === version) {
+      pendingMatchOffset.current = null;
+      locatePending.current = false;
     }
     setStatus(all ? `已在一次编辑中替换 ${selected.length.toLocaleString('zh-CN')} 处，可一次撤销` : '已替换当前匹配，可一次撤销');
   }
@@ -306,7 +387,7 @@ export function FindBar({ registry, id, version, readOnlyReason, open, request, 
     {freshScan && !freshScan.error && freshScan.matches.length > 0 && <details className="find-summary">
       <summary>查看匹配摘要</summary>
       <ol>{freshScan.matches.slice(0, 20).map((match, index) => <li key={`${match.from}:${match.to}:${index}`}>
-        <button type="button" onClick={() => setCurrentIndex(index)}>{matchLabel(registry, id, match)}</button>
+        <button type="button" onClick={() => locateMatch(index)}>{matchLabel(registry, id, match)}</button>
       </li>)}</ol>
       {freshScan.matches.length > 20 && <p>只显示前20处；单击条目导航当前结果。</p>}
     </details>}
