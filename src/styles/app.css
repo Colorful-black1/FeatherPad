@@ -130,6 +130,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 .tree-row { width: 100%; min-height: 28px; display: grid; grid-template-columns: 12px 16px minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); border: 0; padding: 1px var(--space-2) 1px calc(var(--space-1) + var(--tree-depth) * 16px); background: transparent; color: var(--text-primary); text-align: left; font-size: 12px; }
 .tree-row:hover { background: var(--bg-hover); }
 .tree-row[aria-selected="true"], .tree-row[aria-current="page"] { background: var(--bg-selected); }
+.tree-row[aria-current="page"] { box-shadow: inset 2px 0 var(--accent); }
 .tree-row[data-cut="true"] { opacity: 0.55; }
 .tree-selection-count { margin-left: auto; color: var(--text-secondary); font-size: 11px; white-space: nowrap; }
 .tree-row:focus-visible { outline-offset: -2px; }

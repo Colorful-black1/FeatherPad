@@ -180,6 +180,30 @@ test('Web mock: an externally opened file inside the workspace can be located', 
   await expect(page.getByRole('tab', { name: 'alpha.txt', exact: true })).toHaveAttribute('aria-selected', 'true');
 });
 
+test('Web mock: switching top tabs moves the tree highlight to the active file', async ({ page }) => {
+  const tree = await openTree(page);
+  const alpha = tree.getByRole('treeitem', { name: 'alpha.txt', exact: true });
+  const gamma = tree.getByRole('treeitem', { name: 'gamma.txt', exact: true });
+  await alpha.click();
+  await gamma.click();
+  await expect(page.getByRole('tab', { name: 'gamma.txt', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(gamma).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: 'alpha.txt', exact: true }).click();
+  await expect(alpha).toHaveAttribute('aria-current', 'page');
+  await expect(alpha).toHaveAttribute('aria-selected', 'false');
+  await expect(gamma).toHaveAttribute('aria-selected', 'false');
+  await expect(tree.locator('[role="treeitem"][aria-selected="true"]')).toHaveCount(0);
+  const currentBackground = await alpha.evaluate(element => getComputedStyle(element).backgroundColor);
+  const staleBackground = await gamma.evaluate(element => getComputedStyle(element).backgroundColor);
+  expect(currentBackground).not.toBe('rgba(0, 0, 0, 0)');
+  expect(staleBackground).toBe('rgba(0, 0, 0, 0)');
+  expect(await alpha.evaluate(element => getComputedStyle(element).boxShadow)).not.toBe('none');
+  await page.getByRole('button', { name: '定位当前文件', exact: true }).click();
+  await expect(alpha).toHaveAttribute('aria-selected', 'true');
+  await expect(gamma).toHaveAttribute('aria-selected', 'false');
+  await expect(tree.locator('[role="treeitem"][aria-selected="true"]')).toHaveCount(1);
+});
+
 test('Web mock: explorer auto locate selects the active workspace file only when enabled', async ({ page }) => {
   const tree = await openTree(page, { explorerAutoLocate: true });
   await page.getByRole('button', { name: '打开文件', exact: true }).click();

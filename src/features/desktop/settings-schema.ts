@@ -60,7 +60,7 @@ export const settingDefinitions: readonly SettingDefinition[] = [
   { key: 'autoSave', label: '自动保存已命名文件', keywords: 'auto save 自动 保存 空闲', group: 'editor', kind: 'boolean',
     description: '默认关闭。空闲1500ms后保存；冲突或失败时暂停。无标题仅写恢复快照，设置预览期间不自动保存。' },
   { key: 'explorerAutoLocate', label: '自动定位文件树当前文件', keywords: 'explorer file tree locate follow current file 资源管理器 文件树 定位 自动 当前文件', group: 'editor', kind: 'boolean',
-    description: '默认关闭。开启后切换文档时自动展开并选中文件树中的当前文件；关闭时需点击“定位当前文件”。' },
+    description: '默认关闭。开启后切换文档时自动展开并选中文件树中的当前文件；关闭时切换文档只移动当前文件高亮，不自动展开或滚动，需点击“定位当前文件”展开定位。' },
   { key: 'recentHistoryEnabled', label: '记录最近打开', keywords: 'privacy recent history 最近 文件 工作区 隐私', group: 'privacy', kind: 'boolean' },
   { key: 'globalLaunchEnabled', label: '启用系统全局唤起', keywords: 'privacy shortcut global activation show focus 全局 快捷键 唤起 窗口', group: 'privacy', kind: 'boolean',
     description: '默认关闭。仅用于显示并聚焦轻羽窗口，不把普通应用快捷键注册为全局键；保存后生效。' },

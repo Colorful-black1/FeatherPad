@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import type { DirectoryEntry, FileRef, RenamedDocument, TransferMode } from '../../shared/contracts/files';
 import { EntryInput } from './EntryInput';
 import { creationParent, findDirectoryEntry } from './file-actions';
@@ -467,6 +467,20 @@ export function Explorer({ currentReference, autoLocate = false, onOpen, onOpenI
       setLocateTick(value => value + 1);
     });
   }, [autoLocate, currentReference, currentInRoot, store]);
+
+  const lastCurrentKey = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const key = currentReference ? `${currentReference.grantId}\0${currentReference.relativePath}` : null;
+    if (lastCurrentKey.current === key) return;
+    lastCurrentKey.current = key;
+    if (autoLocate) return;
+    const selected = store.getSnapshot().selectedPaths;
+    if (selected.length === 0) return;
+    const currentInActiveRoot = currentReference && snapshot.root?.grant.grantId === currentReference.grantId
+      ? currentReference.relativePath : null;
+    if (currentInActiveRoot !== null && selected.includes(currentInActiveRoot)) return;
+    store.setSelection([], null, null);
+  }, [autoLocate, currentReference, snapshot.root?.grant.grantId, store]);
 
   useEffect(() => {
     if (!snapshot.selectedPath) return;
