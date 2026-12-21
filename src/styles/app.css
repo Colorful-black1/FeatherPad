@@ -1379,6 +1379,13 @@ body.workspace-entry-dragging * { cursor: grabbing !important; }
 .trash-error, .trash-primary { color: var(--danger); }
 .trash-dialog footer { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); }
 .trash-dialog .trash-primary { border-color: var(--danger); }
+.open-folder-dialog { width: min(420px, calc(100% - 32px)); }
+.open-folder-dialog footer { flex-wrap: nowrap; }
+.open-folder-dialog footer button { flex: 1 1 0; min-width: 0; }
+@media (max-width: 420px) {
+  .open-folder-dialog footer { flex-wrap: wrap; }
+  .open-folder-dialog footer button { flex-basis: 100%; }
+}
 .save-all-results { flex: 0 1 auto; max-height: min(32%, 16rem); overflow: auto; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); background: var(--bg-surface); }
 .save-all-heading { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; background: var(--bg-surface); }
 .save-all-heading h2 { margin: 0; font-size: 14px; font-weight: 600; }

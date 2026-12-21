@@ -65,6 +65,7 @@ import type { SearchScope } from '../features/search-tools/search-query';
 import { Explorer } from '../features/workspace/Explorer';
 import { RecentList } from '../features/workspace/RecentList';
 import { TrashDialog } from '../features/workspace/TrashDialog';
+import { OpenFolderDialog, type OpenFolderTarget } from '../features/workspace/OpenFolderDialog';
 import { entryDisplayPath, workspaceReferenceForDisplayPath } from '../features/workspace/file-actions';
 import { workspace, type WorkspaceRoot } from '../features/workspace/store';
 import { WorkspaceSync } from '../features/workspace/sync';
@@ -235,6 +236,9 @@ export function App() {
   const [replacementCommitUnknown, setReplacementCommitUnknown] = useState(false);
   const [previewCandidates, setPreviewCandidates] = useState<ReadOnlyOpenCandidate[]>([]);
   const [trashEntries, setTrashEntries] = useState<readonly DirectoryEntry[] | null>(null);
+  const [pendingFolderOpen, setPendingFolderOpen] = useState<OpenFolderTarget | null>(null);
+  const [folderOpenBusy, setFolderOpenBusy] = useState(false);
+  const folderOpenOrigin = useRef<HTMLElement | null>(null);
   const opening = useRef(false);
   const [commands] = useState(createAppCommands);
   const [workspaceSync] = useState(() => new WorkspaceSync(workspace));
@@ -1124,20 +1128,80 @@ export function App() {
     return rootPath ?? undefined;
   }, []);
 
+  const restoreFolderDialogFocus = useCallback(() => {
+    requestAnimationFrame(() => {
+      if (folderOpenOrigin.current?.isConnected) folderOpenOrigin.current.focus();
+    });
+  }, []);
+
   const openFolder = useCallback(async () => {
     if (opening.current) return;
     opening.current = true;
     setBusy(true);
     setError(null);
     try {
-      const result = await roots.chooseRoot(false, folderStart());
-      if (!result.ok) { setError(result.error.message); return; }
-      if (result.value) {
-        setSidebarOpen(true);
-        await rememberRecentWorkspace(result.value.grant, result.value.displayName);
+      const selected = await files.chooseFolder(folderStart());
+      if (!selected.ok) { setError(selected.error.message); return; }
+      if (!selected.value.grant || !selected.value.displayName) return;
+      const target = { grant: selected.value.grant, displayName: selected.value.displayName };
+      if (workspace.getSnapshot().roots.length > 0) {
+        folderOpenOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setPendingFolderOpen(target);
+        return;
       }
+      const result = await roots.openRoot(target, false);
+      if (!result.ok) { setError(result.error.message); return; }
+      setSidebarOpen(true);
+      await rememberRecentWorkspace(result.value.grant, result.value.displayName);
     } finally { opening.current = false; setBusy(false); }
   }, [rememberRecentWorkspace, setBusy, roots, folderStart]);
+
+  const resolveFolderOpen = useCallback((mode: 'current' | 'new') => {
+    const target = pendingFolderOpen;
+    if (!target || opening.current) return;
+    opening.current = true;
+    setFolderOpenBusy(true);
+    setBusy(true);
+    setError(null);
+    void (async () => {
+      try {
+        if (mode === 'new') {
+          if (!isDesktopRuntime()) {
+            setPendingFolderOpen(null);
+            setError('新窗口仅在桌面版可用。');
+            return;
+          }
+          const result = await desktopBridge.openInNewWindow(target.grant, target.displayName);
+          if (!result.ok) {
+            setPendingFolderOpen(null);
+            setError(result.error.message);
+            return;
+          }
+        } else {
+          const result = await roots.openRoot(target, false);
+          if (!result.ok) {
+            setPendingFolderOpen(null);
+            setError(result.error.message);
+            return;
+          }
+          setSidebarOpen(true);
+          await rememberRecentWorkspace(result.value.grant, result.value.displayName);
+        }
+        setPendingFolderOpen(null);
+        restoreFolderDialogFocus();
+      } finally {
+        opening.current = false;
+        setFolderOpenBusy(false);
+        setBusy(false);
+      }
+    })();
+  }, [pendingFolderOpen, rememberRecentWorkspace, restoreFolderDialogFocus, roots, setBusy]);
+
+  const cancelFolderOpen = useCallback(() => {
+    if (folderOpenBusy) return;
+    setPendingFolderOpen(null);
+    restoreFolderDialogFocus();
+  }, [folderOpenBusy, restoreFolderDialogFocus]);
 
   const addRoot = useCallback(async () => {
     if (opening.current) return;
@@ -1829,6 +1893,10 @@ export function App() {
         <span className="status-end">{activeComparison ? '双文件 · 只读快照' : currentSource?.mode === 'unsupported-readonly' ? '不支持 · 只读' : currentSource?.mode === 'image-readonly' ? '图片 · 只读' : current ? `${current.format.encoding.toUpperCase()}${current.format.bom === 'none' ? '' : ' BOM'} · ${current.format.lineEnding.toUpperCase()}` : '轻羽 FeatherPad'}</span></>}
     >
       {error && <ErrorDialog message={error} onClose={() => setError(null)} />}
+      {pendingFolderOpen && <OpenFolderDialog target={pendingFolderOpen} busy={folderOpenBusy}
+        onOpenInCurrent={() => resolveFolderOpen('current')}
+        onOpenInNew={() => resolveFolderOpen('new')}
+        onCancel={cancelFolderOpen} />}
       {replacementPlan && <ReplacePreviewDialog plan={replacementPlan} busy={replacementBusy}
         error={replacementError} outcome={replaceOutcome} rollback={rollbackOutcome}
         commitUnknown={replacementCommitUnknown}

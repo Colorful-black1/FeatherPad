@@ -54,6 +54,83 @@ test('multiple roots keep dirty buffers while reordering, switching trees and re
   await expect(page.getByRole('tab', { selected: true })).toHaveAttribute('aria-description', /有未保存修改/);
 });
 
+test('reopening a folder offers current window, new window and cancel choices', async ({ page }) => {
+  type FolderChoiceCall = { command: string; args: Record<string, unknown> };
+  const roots = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+  await page.addInitScript((roots: string[]) => {
+    let selection = 0;
+    const calls: { command: string; args: Record<string, unknown> }[] = [];
+    Reflect.set(window, 'folderChoiceCalls', calls);
+    const ok = (value: unknown) => ({ ok: true, value });
+    Reflect.set(window, '__TAURI_INTERNALS__', { invoke: async (command: string, args: Record<string, unknown>) => {
+      calls.push({ command, args });
+      const root = args.root as { grantId: string; relativePath: string } | undefined;
+      const rootId = root?.grantId ?? roots[0]!;
+      const first = rootId === roots[0];
+      switch (command) {
+        case 'choose_folder': {
+          const grantId = selection++ === 0 ? roots[0]! : roots[1]!;
+          return ok({ grant: { grantId, relativePath: '' }, displayName: grantId === roots[0] ? 'folder-a' : 'folder-b' });
+        }
+        case 'inspect_workspace_root': return ok({ ref: { grantId: rootId, relativePath: '' },
+          displayName: first ? 'folder-a' : 'folder-b', displayPath: first ? 'E:/folder-a' : 'E:/folder-b',
+          canonicalIdentity: (first ? 'a' : 'b').repeat(64) });
+        case 'list_directory': {
+          const ref = args.ref as { grantId: string; relativePath: string };
+          const name = ref.grantId === roots[0] ? 'a.txt' : 'b.txt';
+          return ok({ items: [{ id: name, ref: { ...ref, relativePath: name }, name, kind: 'file',
+            isHidden: false, isReadOnly: false, revision: 'a'.repeat(64) }], nextCursor: null });
+        }
+        case 'open_in_new_window': return ok({ windowId: 'window-55555555-5555-4555-8555-555555555555' });
+        case 'release_workspace_root': return ok({ renamedDocuments: [] });
+        case 'start_watch': return ok({ watchId: 'folder-choice-watch' });
+        case 'stop_watch': return ok({ stopped: true });
+        default: throw new Error(`Unexpected business command ${command}`);
+      }
+    } });
+  }, roots);
+  await page.goto('/');
+  await (await menuItem(page, '打开文件夹')).click();
+  await expect(page.getByRole('tree', { name: 'folder-a 文件树', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '打开文件夹', exact: true })).toHaveCount(0);
+
+  const dialog = page.getByRole('dialog', { name: '打开文件夹', exact: true });
+  await (await menuItem(page, '打开文件夹')).click();
+  await expect(dialog).toContainText('folder-b');
+  await expect(dialog.getByRole('button', { name: '当前窗口', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '新窗口', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('tree', { name: 'folder-a 文件树', exact: true })).toBeVisible();
+
+  await (await menuItem(page, '打开文件夹')).click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('tree', { name: 'folder-a 文件树', exact: true })).toBeVisible();
+
+  await (await menuItem(page, '打开文件夹')).click();
+  await dialog.getByRole('button', { name: '新窗口', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('tree', { name: 'folder-a 文件树', exact: true })).toBeVisible();
+  let calls = await page.evaluate(() =>
+    Reflect.get(window, 'folderChoiceCalls') as FolderChoiceCall[]);
+  const newWindowCalls = calls.filter(call => call.command === 'open_in_new_window');
+  expect(newWindowCalls).toHaveLength(1);
+  expect(newWindowCalls[0]?.args).toMatchObject({
+    request: { ref: { grantId: roots[1], relativePath: '' }, displayName: 'folder-b' },
+  });
+
+  await (await menuItem(page, '打开文件夹')).click();
+  await dialog.getByRole('button', { name: '当前窗口', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('tree', { name: 'folder-b 文件树', exact: true })).toBeVisible();
+  calls = await page.evaluate(() =>
+    Reflect.get(window, 'folderChoiceCalls') as FolderChoiceCall[]);
+  expect(calls.filter(call => call.command === 'release_workspace_root')).toHaveLength(1);
+});
+
 test('Web mock lazily pages one root and keeps empty, denied, hidden and current-file states visible', async ({ page }) => {
   await page.addInitScript(() => {
     const calls: { command: string; request: Record<string, unknown> }[] = [];
@@ -217,6 +294,10 @@ test('Web mock lazily pages one root and keeps empty, denied, hidden and current
   await page.keyboard.type(' edited');
   await expect(page.getByLabel('有未保存修改', { exact: true })).toBeVisible();
   await (await menuItem(page, '打开文件夹')).click();
+  const reopenDialog = page.getByRole('dialog', { name: '打开文件夹', exact: true });
+  await expect(reopenDialog).toContainText('controlled-project');
+  await reopenDialog.getByRole('button', { name: '当前窗口', exact: true }).click();
+  await expect(reopenDialog).not.toBeVisible();
   await expect(tree).toBeVisible();
   await expect(editor).toHaveText('nested edited');
   await expect(page.getByLabel('有未保存修改', { exact: true })).toBeVisible();

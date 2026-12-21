@@ -319,11 +319,24 @@ pub async fn open_in_new_window(
             return Err(AppError::new(ErrorCode::InvalidInput, "文件名称无效"));
         }
         let files = app.state::<SharedFiles>().inner().clone();
-        let (_, path) = files
-            .lock()
-            .map_err(|_| AppError::new(ErrorCode::Internal, "本地文件服务暂时不可用，请重试"))?
-            .grants
-            .open_file(&request.reference)?;
+        let (kind, path) = {
+            let service = files
+                .lock()
+                .map_err(|_| AppError::new(ErrorCode::Internal, "本地文件服务暂时不可用，请重试"))?;
+            if service.grants.is_directory_reference(&request.reference)? {
+                if !request.reference.relative_path.is_empty() {
+                    return Err(AppError::new(
+                        ErrorCode::OutOfScope,
+                        "只能在新窗口打开文件夹根。",
+                    ));
+                }
+                let path = service.grants.resolve_directory(&request.reference)?;
+                (RouteTargetKind::Directory, path)
+            } else {
+                let (_, path) = service.grants.open_file(&request.reference)?;
+                (RouteTargetKind::File, path)
+            }
+        };
         let window_id = create_window(&app, None)?;
         let delivery = DesktopDelivery {
             request_id: uuid::Uuid::new_v4().to_string(),
@@ -331,7 +344,7 @@ pub async fn open_in_new_window(
             wait: false,
             targets: vec![RoutedTarget {
                 path: path.to_string_lossy().into_owned(),
-                kind: RouteTargetKind::File,
+                kind,
                 reference: request.reference,
                 display_name: request.display_name,
                 goto: None,

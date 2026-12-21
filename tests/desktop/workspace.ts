@@ -10,6 +10,13 @@ import { verifyNativeDiscard } from './discard';
 
 const runFile = promisify(execFile);
 
+async function confirmCurrentWindow(page: Page) {
+  const dialog = page.getByRole('dialog', { name: '打开文件夹', exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '当前窗口', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+}
+
 type OpenFolder = (target: string) => Promise<void>;
 
 interface FileReference {
@@ -96,6 +103,7 @@ export async function verifyNativeWorkspace(
 
     await (await menuItem(page, '打开文件夹')).click();
     await openFolder(deniedRoot);
+    await confirmCurrentWindow(page);
     const deniedTree = page.getByRole('tree', { name: `${path.basename(deniedRoot)} 文件树` });
     await expect(deniedTree.getByRole('treeitem', { name: '恢复后根可见.txt', exact: true })).toBeVisible();
     await runFile('icacls.exe', [deniedRoot, '/deny', `${account}:(RD)`], {
@@ -113,6 +121,7 @@ export async function verifyNativeWorkspace(
 
     await (await menuItem(page, '打开文件夹')).click();
     await openFolder(root);
+    await confirmCurrentWindow(page);
     const rootName = path.basename(root);
     const tree = page.getByRole('tree', { name: `${rootName} 文件树` });
     await expect(tree).toBeVisible();
@@ -167,6 +176,7 @@ export async function verifyNativeWorkspace(
     await expect(page.getByRole('tab', { name: /打开 中文😀\.txt 有未保存修改/ })).toBeVisible();
     await (await menuItem(page, '打开文件夹')).click();
     await openFolder(root);
+    await confirmCurrentWindow(page);
     await expect(tree).toBeVisible();
     await expect(editor).toHaveText('原生目录内容第二行 dirty');
     await expect(page.getByRole('tab', { name: /打开 中文😀\.txt 有未保存修改/ })).toBeVisible();
@@ -185,6 +195,7 @@ export async function verifyNativeWorkspace(
       Reflect.set(window, '__workspaceFolderSelection', native.invoke('choose_folder', {}));
     });
     await openFolder(root);
+    await confirmCurrentWindow(page);
     const directSelection = await page.evaluate(async () => {
       const selected = Reflect.get(window, '__workspaceFolderSelection') as Promise<Result<{
         grant: FileReference;

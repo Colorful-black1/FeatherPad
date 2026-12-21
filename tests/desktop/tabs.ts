@@ -52,7 +52,15 @@ export async function verifyNativeTabs(page: Page, dataDir: string, evidence: st
   async function openFolder() {
     await (await menuItem(page, '打开文件夹')).click();
     await choose('open-folder', root);
-    await expect(page.getByRole('treeitem', { name: 'a.txt', exact: true })).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: '打开文件夹', exact: true });
+    const treeItem = page.getByRole('treeitem', { name: 'a.txt', exact: true });
+    await expect.poll(async () => (await dialog.isVisible()) ? 'dialog'
+      : (await treeItem.isVisible()) ? 'tree' : '').not.toBe('');
+    if (await dialog.isVisible()) {
+      await dialog.getByRole('button', { name: '当前窗口', exact: true }).click();
+      await expect(dialog).not.toBeVisible();
+    }
+    await expect(treeItem).toBeVisible();
   }
   async function openTree(name: string) {
     await page.getByRole('treeitem', { name, exact: true }).click();

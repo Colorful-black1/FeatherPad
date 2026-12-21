@@ -27,6 +27,12 @@ export async function verifyNativeWorkspaceTransfer(
   openFolder: (target: string) => Promise<void>,
   evidence: string,
 ) {
+  async function confirmCurrentWindow() {
+    const dialog = page.getByRole('dialog', { name: '打开文件夹', exact: true });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: '当前窗口', exact: true }).click();
+    await expect(dialog).not.toBeVisible();
+  }
   const owned = path.join(dataDir, 'transfer-owned');
   const relativeOwned = path.relative(dataDir, owned);
   if (!relativeOwned || relativeOwned === '..' || relativeOwned.startsWith(`..${path.sep}`)
@@ -51,6 +57,7 @@ export async function verifyNativeWorkspaceTransfer(
       Reflect.set(window, '__transferFolderSelection', native.invoke('choose_folder', {}));
     });
     await openFolder(owned);
+    await confirmCurrentWindow();
     const chosen = await page.evaluate(async () => {
       const selected = Reflect.get(window, '__transferFolderSelection') as Promise<Result<{
         grant: FileReference; displayName: string;
