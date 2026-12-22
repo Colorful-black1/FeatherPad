@@ -6,7 +6,7 @@ The inventory includes npm production dependencies and the Windows Cargo graph, 
 
 The corresponding source tag includes the unmodified MPL-only crate sources resolved by Cargo.lock and the modified Wry source, including original per-file notices. Wry patch details are in src-tauri/vendor/wry/PATCH.md. This file does not assign a license to FeatherPad itself.
 
-Components: 357; original text blocks: 229.
+Components: 372; original text blocks: 242.
 
 | Ecosystem | Component | Version | Declared license |
 |---|---|---|---|
@@ -35,6 +35,7 @@ Components: 357; original text blocks: 229.
 | cargo | cargo-platform | 0.1.9 | MIT OR Apache-2.0 |
 | cargo | cc | 1.10.0 | MIT OR Apache-2.0 |
 | cargo | cfb | 0.14.0 | MIT |
+| cargo | cfg_aliases | 0.1.1 | MIT |
 | cargo | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
 | cargo | chrono | 0.4.45 | MIT OR Apache-2.0 |
 | cargo | constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
@@ -63,6 +64,7 @@ Components: 357; original text blocks: 229.
 | cargo | dirs-sys | 0.5.0 | MIT OR Apache-2.0 |
 | cargo | displaydoc | 0.2.7 | MIT OR Apache-2.0 |
 | cargo | dom_query | 0.28.0 | MIT |
+| cargo | downcast-rs | 1.2.1 | MIT/Apache-2.0 |
 | cargo | dpi | 0.1.2 | Apache-2.0 AND MIT |
 | cargo | dtoa | 1.0.11 | MIT OR Apache-2.0 |
 | cargo | dtoa-short | 0.3.5 | MPL-2.0 |
@@ -73,6 +75,7 @@ Components: 357; original text blocks: 229.
 | cargo | erased-serde | 0.4.11 | MIT OR Apache-2.0 |
 | cargo | fastrand | 2.5.0 | Apache-2.0 OR MIT |
 | cargo | fdeflate | 0.3.7 | MIT OR Apache-2.0 |
+| cargo | filedescriptor | 0.8.3 | MIT |
 | cargo | find-msvc-tools | 0.1.15 | MIT OR Apache-2.0 |
 | cargo | flate2 | 1.1.10 | MIT OR Apache-2.0 |
 | cargo | fnv | 1.0.7 | Apache-2.0 / MIT |
@@ -128,6 +131,7 @@ Components: 357; original text blocks: 229.
 | cargo | json-patch | 4.2.0 | MIT/Apache-2.0 |
 | cargo | jsonptr | 0.7.1 | MIT OR Apache-2.0 |
 | cargo | keyboard-types | 0.8.3 | MIT OR Apache-2.0 |
+| cargo | lazy_static | 1.5.1 | MIT OR Apache-2.0 |
 | cargo | libc | 0.2.191 | MIT OR Apache-2.0 |
 | cargo | litemap | 0.8.3 | Unicode-3.0 |
 | cargo | lock_api | 0.4.14 | MIT OR Apache-2.0 |
@@ -141,6 +145,7 @@ Components: 357; original text blocks: 229.
 | cargo | mio | 1.2.4 | MIT |
 | cargo | muda | 0.20.0 | Apache-2.0 OR MIT |
 | cargo | new_debug_unreachable | 1.0.6 | MIT |
+| cargo | nix | 0.28.0 | MIT |
 | cargo | num-conv | 0.2.2 | MIT OR Apache-2.0 |
 | cargo | num-traits | 0.2.19 | MIT OR Apache-2.0 |
 | cargo | once_cell | 1.21.4 | MIT OR Apache-2.0 |
@@ -156,6 +161,7 @@ Components: 357; original text blocks: 229.
 | cargo | pin-project-lite | 0.2.17 | Apache-2.0 OR MIT |
 | cargo | plist | 1.10.3 | MIT |
 | cargo | png | 0.18.1 | MIT OR Apache-2.0 |
+| cargo | portable-pty | 0.9.0 | MIT |
 | cargo | potential_utf | 0.1.6 | Unicode-3.0 |
 | cargo | powerfmt | 0.2.1 | MIT OR Apache-2.0 |
 | cargo | precomputed-hash | 0.1.1 | MIT |
@@ -196,10 +202,13 @@ Components: 357; original text blocks: 229.
 | cargo | serde_with | 3.24.0 | MIT OR Apache-2.0 |
 | cargo | serde_with_macros | 3.24.0 | MIT OR Apache-2.0 |
 | cargo | serde-untagged | 0.1.9 | MIT OR Apache-2.0 |
+| cargo | serial2 | 0.2.41 | BSD-2-Clause OR Apache-2.0 |
 | cargo | serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 |
 | cargo | serialize-to-javascript-impl | 0.1.2 | MIT OR Apache-2.0 |
 | cargo | servo_arc | 0.4.3 | MIT OR Apache-2.0 |
 | cargo | sha2 | 0.10.9 | MIT OR Apache-2.0 |
+| cargo | shared_library | 0.1.9 | Apache-2.0/MIT |
+| cargo | shell-words | 1.1.1 | MIT/Apache-2.0 |
 | cargo | shlex | 2.0.1 | MIT OR Apache-2.0 |
 | cargo | simd-adler32 | 0.3.10 | MIT |
 | cargo | siphasher | 1.0.4 | MIT OR Apache-2.0 |
@@ -232,7 +241,9 @@ Components: 357; original text blocks: 229.
 | cargo | tauri-winres | 0.3.7 | MIT |
 | cargo | tempfile | 3.27.0 | MIT OR Apache-2.0 |
 | cargo | tendril | 0.5.1 | MIT OR Apache-2.0 |
+| cargo | thiserror | 1.0.69 | MIT OR Apache-2.0 |
 | cargo | thiserror | 2.0.21 | MIT OR Apache-2.0 |
+| cargo | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 |
 | cargo | thiserror-impl | 2.0.21 | MIT OR Apache-2.0 |
 | cargo | time | 0.3.55 | MIT OR Apache-2.0 |
 | cargo | time-core | 0.1.9 | MIT OR Apache-2.0 |
@@ -275,6 +286,7 @@ Components: 357; original text blocks: 229.
 | cargo | webview2-com | 0.39.1 | MIT |
 | cargo | webview2-com-macros | 0.8.1 | MIT |
 | cargo | webview2-com-sys | 0.39.1 | MIT |
+| cargo | winapi | 0.3.9 | MIT/Apache-2.0 |
 | cargo | winapi-util | 0.1.11 | Unlicense OR MIT |
 | cargo | window-vibrancy | 0.8.1 | Apache-2.0 OR MIT |
 | cargo | windows | 0.62.2 | MIT OR Apache-2.0 |
@@ -292,6 +304,7 @@ Components: 357; original text blocks: 229.
 | cargo | windows-threading | 0.2.1 | MIT OR Apache-2.0 |
 | cargo | windows-version | 0.1.7 | MIT OR Apache-2.0 |
 | cargo | winnow | 1.0.4 | MIT |
+| cargo | winreg | 0.10.1 | MIT |
 | cargo | winreg | 0.56.0 | MIT |
 | cargo | writeable | 0.6.4 | Unicode-3.0 |
 | cargo | wry | 0.57.1 | Apache-2.0 OR MIT |
@@ -345,6 +358,8 @@ Components: 357; original text blocks: 229.
 | npm | @tauri-apps/plugin-updater | 2.14.1 | MIT OR Apache-2.0 |
 | npm | @types/trusted-types | 2.0.7 | MIT |
 | npm | @xml-tools/parser | 1.0.12 | Apache-2.0 |
+| npm | @xterm/addon-fit | 0.11.0 | MIT |
+| npm | @xterm/xterm | 6.0.0 | MIT |
 | npm | argparse | 2.0.1 | Python-2.0 |
 | npm | chevrotain | 7.1.1 | Apache-2.0 |
 | npm | commander | 2.20.3 | MIT |

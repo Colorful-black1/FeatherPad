@@ -1411,8 +1411,8 @@ body.workspace-entry-dragging * { cursor: grabbing !important; }
   .command-center > span, .command-center kbd, .quick-file-action > span, .update-available > span { display: none; }
   .quick-file-action { width: 28px; padding: 0; justify-content: center; }
   .menu-trigger { padding-inline: 6px; }
-  .sidebar { position: absolute; left: var(--rail-width); top: 0; bottom: 0; width: min(var(--sidebar-width), calc(100% - var(--rail-width))); z-index: 3; box-shadow: var(--shadow); }
-  .sidebar-scrim { display: block; position: absolute; inset: 0 0 0 var(--rail-width); border: 0; background: #0003; z-index: 2; }
+  .sidebar { position: absolute; left: 0; top: 0; bottom: 0; width: min(var(--sidebar-width), 100%); z-index: 3; box-shadow: var(--shadow); }
+  .sidebar-scrim { display: block; position: absolute; inset: 0; border: 0; background: #0003; z-index: 2; }
   .welcome { padding: var(--space-6); }
 }
 @media (forced-colors: active) {
@@ -1547,3 +1547,44 @@ html[data-theme] .cm-content ::selection { background: var(--cm-selection); }
   .welcome { padding: 32px 20px; }
   .welcome h1 { font-size: 28px; }
 }
+
+/* Git status colors in the explorer */
+.tree-row[data-git-color="ignored"] .tree-name,
+.tree-row[data-git-color="ignored"] .tree-icon { color: #b35c00; }
+.tree-row[data-git-color="unstaged"] .tree-name,
+.tree-row[data-git-color="unstaged"] .tree-icon { color: #c42b1c; }
+.tree-row[data-git-color="staged"] .tree-name,
+.tree-row[data-git-color="staged"] .tree-icon { color: #0e639c; }
+.tree-row[data-git-color="untracked"] .tree-name,
+.tree-row[data-git-color="untracked"] .tree-icon { color: #16803c; }
+.tree-row[data-git-color="conflict"] .tree-name,
+.tree-row[data-git-color="conflict"] .tree-icon { color: #7a3e9d; }
+[data-theme="dark"] .tree-row[data-git-color="ignored"] .tree-name,
+[data-theme="dark"] .tree-row[data-git-color="ignored"] .tree-icon { color: #e5a54b; }
+[data-theme="dark"] .tree-row[data-git-color="unstaged"] .tree-name,
+[data-theme="dark"] .tree-row[data-git-color="unstaged"] .tree-icon { color: #f48771; }
+[data-theme="dark"] .tree-row[data-git-color="staged"] .tree-name,
+[data-theme="dark"] .tree-row[data-git-color="staged"] .tree-icon { color: #75beff; }
+[data-theme="dark"] .tree-row[data-git-color="untracked"] .tree-name,
+[data-theme="dark"] .tree-row[data-git-color="untracked"] .tree-icon { color: #73c991; }
+[data-theme="dark"] .tree-row[data-git-color="conflict"] .tree-name,
+[data-theme="dark"] .tree-row[data-git-color="conflict"] .tree-icon { color: #d7aefb; }
+
+/* Embedded terminal panel spanning the file tree and editor columns */
+.app-workspace { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.app-workspace-main { flex: 1; min-width: 0; min-height: 0; display: flex; position: relative; }
+.bottom-panel-resizer { flex: 0 0 6px; cursor: row-resize; touch-action: none; user-select: none; border-top: 1px solid var(--border); background: var(--bg-surface); }
+.bottom-panel-resizer:hover, .bottom-panel-resizer:focus-visible { background: var(--bg-selected); border-top-color: var(--accent); }
+.terminal-panel { flex: 0 0 var(--terminal-height, 240px); height: var(--terminal-height, 240px); min-height: 120px; min-width: 0; display: flex; flex-direction: column; background: var(--bg-surface); overflow: hidden; }
+.terminal-panel.terminal-loading { display: grid; place-items: center; color: var(--text-secondary); font-size: 12px; }
+.terminal-panel-heading { flex: 0 0 auto; min-height: 32px; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 3px 8px 3px 12px; border-bottom: 1px solid var(--border-subtle); }
+.terminal-panel-title { min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.terminal-panel-title h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--text-secondary); white-space: nowrap; }
+.terminal-panel-title small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 11px; }
+.terminal-panel-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
+.terminal-close-button { width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font-size: 17px; line-height: 1; cursor: pointer; }
+.terminal-close-button:hover { background: var(--bg-hover); color: var(--text-primary); }
+.terminal-container { flex: 1; min-height: 0; min-width: 0; padding: 2px 4px 4px 6px; overflow: hidden; background: var(--bg-editor); }
+.terminal-container .xterm { height: 100%; width: 100%; }
+.terminal-container .xterm-viewport { overflow-y: auto; }
+.terminal-rail-button[aria-pressed="true"] { color: var(--accent); background: var(--bg-selected); }

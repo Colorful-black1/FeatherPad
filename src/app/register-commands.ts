@@ -8,7 +8,7 @@ export const appCommandIds = ['file.new', 'window.new', 'file.open', 'workspace.
   'navigation.goToLine', 'navigation.back', 'navigation.forward', 'navigation.outline',
   'editor.fontIncrease', 'editor.fontDecrease', 'editor.fontReset',
   'tabs.pin', 'tabs.split', 'tabs.closeSplit', 'tabs.reopen', 'tabs.closeOthers', 'tabs.closeRight', 'tabs.closeClean',
-  'view.sidebar', 'view.theme', 'settings.open', 'commands.open', 'files.quickOpen'] as const;
+  'view.sidebar', 'terminal.toggle', 'view.theme', 'settings.open', 'commands.open', 'files.quickOpen'] as const;
 export type AppCommandId = typeof appCommandIds[number];
 export interface AppCommandState {
   formatReason?: string | null;
@@ -80,6 +80,7 @@ const commandInfo: CommandInfo[] = [
   ['tabs.closeRight', '关闭右侧标签', 'close tabs to right 批量关闭', null, state => state.tabCount > 1 ? null : '当前标签右侧没有标签。'],
   ['tabs.closeClean', '关闭已保存标签', 'close saved clean tabs 批量关闭', null, state => state.cleanTabCount > 0 ? null : '没有可关闭的已保存标签。'],
   ['view.sidebar', '切换资源管理器', 'sidebar explorer 侧栏', 'Ctrl+B', () => null],
+  ['terminal.toggle', '切换终端', 'terminal shell console 终端 控制台', null, state => state.hasWorkspace ? null : '请先打开文件夹后再打开终端。'],
   ['view.theme', '切换亮暗主题', 'theme dark light', null, () => null],
   ['settings.open', '打开设置', 'settings preferences theme font 设置 主题 字体', null, state => state.closing ? '请等待当前关闭操作。' : null],
   ['commands.open', '打开命令面板', 'command palette 命令', 'Ctrl+Shift+P', () => null],

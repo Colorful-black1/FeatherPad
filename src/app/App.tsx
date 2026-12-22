@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from 'react';
 import { availableMonitors, getCurrentWindow, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
 import { getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
 import { listen } from '@tauri-apps/api/event';
@@ -63,6 +63,7 @@ import { SettingsDialog, FormatDialog, TransformPreview, DiffView, UpdateDialog 
 import { formatLanguage } from '../features/search-tools/formatters';
 import type { SearchScope } from '../features/search-tools/search-query';
 import { Explorer } from '../features/workspace/Explorer';
+import { GitStatusStore } from '../features/vcs/status';
 import { RecentList } from '../features/workspace/RecentList';
 import { TrashDialog } from '../features/workspace/TrashDialog';
 import { OpenFolderDialog, type OpenFolderTarget } from '../features/workspace/OpenFolderDialog';
@@ -98,6 +99,8 @@ import {
   type AppCommandId,
 } from './register-commands';
 import { quickCandidates } from './quick-candidates';
+
+const TerminalPanel = lazy(() => import('../features/terminal/TerminalPanel'));
 
 interface FindRequest {
   token: number;
@@ -149,6 +152,9 @@ export function App() {
   const exitState = useSyncExternalStore(hotExit.subscribe, hotExit.getSnapshot);
   const sessionState = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const updateState = useSyncExternalStore(updates.subscribe, updates.getSnapshot);
+  const [gitStatus] = useState(() => new GitStatusStore());
+  const gitStatusState = useSyncExternalStore(gitStatus.subscribe, gitStatus.getSnapshot);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const updateOrigin = useRef<HTMLElement | null>(null);
   const recentEntries = readRecentHistory(settingsState.user[recentHistoryItemsSetting]);
@@ -345,6 +351,23 @@ export function App() {
   useEffect(() => languagePreferences.start(setNotice), [setNotice]);
   useEffect(() => autoSaves.start(), []);
   useEffect(() => workspaceSync.start(), [workspaceSync]);
+  useEffect(() => {
+    void gitStatus.syncRoots(workspaceState.roots.map(root => ({
+      grant: root.grant,
+      displayName: root.displayName,
+    })));
+  }, [gitStatus, workspaceState.roots]);
+  useEffect(() => {
+    const refresh = () => { void gitStatus.refresh(); };
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [gitStatus]);
+  useEffect(() => {
+    if (!terminalOpen) return;
+    void gitStatus.refresh();
+    const timer = window.setInterval(() => { void gitStatus.refresh(); }, 3000);
+    return () => window.clearInterval(timer);
+  }, [gitStatus, terminalOpen, workspaceState.root]);
   useEffect(() => {
     if (!Reflect.get(window, '__TAURI_INTERNALS__')) return;
     let active = true;
@@ -1579,6 +1602,12 @@ export function App() {
     });
   }, [favoriteEntries, setError, setNotice]);
 
+  const toggleTerminal = useCallback(() => {
+    if (!workspaceState.root) return;
+    setTerminalOpen(open => !open);
+    void gitStatus.refresh();
+  }, [workspaceState.root, gitStatus]);
+
   const commandActions = useMemo<AppCommandActions>(() => ({
     'file.new': newFile, 'window.new': async () => {
       const result = await desktopBridge.createWindow();
@@ -1632,6 +1661,7 @@ export function App() {
     'editor.fontIncrease': () => zoomEditor('in'), 'editor.fontDecrease': () => zoomEditor('out'),
     'editor.fontReset': () => zoomEditor('reset'),
     'view.sidebar': () => setSidebarOpen(open => !open),
+    'terminal.toggle': toggleTerminal,
     'view.theme': () => {
       void settings.setPersisted('theme', dark ? 'light' : 'dark').then(result => {
         if (!result.ok) setNotice(`主题未能保存：${result.error.message}`);
@@ -1642,7 +1672,7 @@ export function App() {
   }), [newFile, openFile, openFolder, saveCurrent, saveDestination, requestClose, requestCloseBatch,
     openFind, openWorkspaceSearch, runEditingCommand, navigateBack, navigateForward, openPalette, openSettings, dark, zoomEditor,
     setGoToOpen, setOutlineOpen, setSidebarOpen, setFormatDocumentId, setTransformDocumentId,
-    activeComparisonId, closeComparison, openComparison, setNotice]);
+    activeComparisonId, closeComparison, openComparison, setNotice, toggleTerminal]);
 
   const executeCommand = useCallback(async (id: string, targetId?: DocumentId) => {
     const actions = targetId ? { ...commandActions, 'file.close': () => requestClose(targetId), 'tabs.pin': () => tabs.pin(targetId) } : commandActions;
@@ -1706,7 +1736,7 @@ export function App() {
     { title: '编辑', sections: [(['editor.toggleComment', 'editor.toggleBlockComment'] as const).map(menuAction),
       (['editor.moveLineUp', 'editor.moveLineDown', 'editor.copyLineUp', 'editor.copyLineDown', 'editor.insertBlankLine', 'editor.complete'] as const).map(menuAction)] },
     { title: '选择', sections: [(['editor.selectNextOccurrence', 'editor.selectAllOccurrences'] as const).map(menuAction)] },
-    { title: '视图', sections: [(['view.sidebar', 'view.theme', 'commands.open'] as const).map(menuAction),
+    { title: '视图', sections: [(['view.sidebar', 'terminal.toggle', 'view.theme', 'commands.open'] as const).map(menuAction),
       (['tabs.pin', 'tabs.split', 'tabs.closeSplit', 'editor.toggleFold'] as const).map(menuAction),
       (['tabs.closeOthers', 'tabs.closeRight', 'tabs.closeClean'] as const).map(menuAction),
       (['editor.fontIncrease', 'editor.fontDecrease', 'editor.fontReset'] as const).map(menuAction)] },
@@ -1729,6 +1759,12 @@ export function App() {
       railActions={<>
         <SidebarActivities active={sidebarOpen ? sidebarView : null} onSelect={showSidebarView} />
         <div className="activity-utilities">
+          <button type="button" className="icon-button terminal-rail-button" aria-label={terminalOpen ? '关闭终端' : '打开终端'}
+            aria-pressed={terminalOpen} disabled={!workspaceState.root}
+            title={!workspaceState.root ? '请先打开文件夹后再打开终端。' : terminalOpen ? '关闭终端' : '打开终端'}
+            onClick={() => void executeCommand('terminal.toggle')}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4ZM8 9l3 3-3 3M13 15h4" /></svg>
+          </button>
           <button type="button" className="icon-button" aria-label="显示本地恢复" title="本地恢复与隐私"
             aria-pressed={sidebarOpen && sidebarView === 'recovery'} aria-controls="sidebar-recovery" onClick={() => showSidebarView('recovery')}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6M12 8v5l3 2" /></svg>
@@ -1815,6 +1851,7 @@ export function App() {
         {workspacePanelsReady ? <>
           <div id="sidebar-explorer" className="sidebar-view resource-view" hidden={sidebarView !== 'explorer'}>
           <Explorer currentReference={currentReference} autoLocate={settingsState.settings.explorerAutoLocate} onOpen={(reference, intent) => void openTreeFile(reference, intent ?? 'pinned')}
+            gitStatus={gitStatusState.colors}
             onOpenInNewWindow={openTreeEntryInNewWindow}
             onCompare={entry => void compareWith(entry)}
             onCompareMany={compareEntries}
@@ -1881,6 +1918,11 @@ export function App() {
           <p className="sidebar-empty">正在载入最近记录、收藏和目录树…</p>
         </section>}
       </div>}
+      bottomPanel={terminalOpen && workspaceState.root ? <Suspense fallback={<section className="terminal-panel terminal-loading" role="status">正在打开终端…</section>}>
+        <TerminalPanel key={`${workspaceState.root.grant.grantId}-${workspaceState.root.grant.relativePath}`}
+          root={workspaceState.root.grant} rootName={workspaceState.root.displayName} dark={dark}
+          onClose={() => setTerminalOpen(false)} />
+      </Suspense> : null}
       status={<><span>{activeComparison ? '文件对比 · 只读' : closingCount > 0 || current?.closing ? '正在关闭…' : batchBusy ? '正在全部保存…' : savingCount > 0 ? '正在保存…' : busy ? '正在打开…' : current ? current.readOnlyReason ? '只读' : current.dirty ? '未保存修改' : current.displayPath ? '未修改' : '未命名' : '就绪'}</span>{!activeComparison && current && current.format.encoding !== 'binary' && <><span role="group" aria-label="光标与字数" aria-live="off"><EditorStatus registry={documents} id={current.id} summary={current} /></span><span aria-label="编辑字号">{settingsState.settings.fontSize}px</span></>}
         {(notice || tabState.warning || commandState.warning) && <StatusNotices>
           {notice && <NoticeBanner message={notice} tone={noticeTone} onClose={() => {

@@ -39,6 +39,7 @@ interface ExplorerProps {
   onChooseFile?: () => void;
   onChooseFolder?: () => void;
   onManageWorkspace?: () => void;
+  gitStatus?: ReadonlyMap<string, string> | undefined;
   openEditors?: ReactNode;
   store?: WorkspaceStore;
 }
@@ -63,11 +64,34 @@ interface DirectoryContentsProps {
   finishEditing: (focusPath?: string) => void;
   store: WorkspaceStore;
   cutPaths: ReadonlySet<string> | null;
+  gitStatus?: ReadonlyMap<string, string> | undefined;
+}
+
+const gitColorDescriptions: Record<string, string> = {
+  ignored: '已忽略', unstaged: '未暂存修改', staged: '已暂存，未提交',
+  untracked: '未跟踪的新文件', conflict: '存在冲突',
+};
+
+function gitColorForPath(
+  colors: ReadonlyMap<string, string> | undefined,
+  grantId: string,
+  path: string,
+): string | null {
+  if (!colors) return null;
+  const direct = colors.get(`${grantId}\0${path}`);
+  if (direct) return direct;
+  let index = path.lastIndexOf('/');
+  while (index > 0) {
+    const ancestor = path.slice(0, index);
+    if (colors.get(`${grantId}\0${ancestor}`) === 'ignored') return 'ignored';
+    index = path.lastIndexOf('/', index - 1);
+  }
+  return null;
 }
 
 function EntryRow({
   entry, depth, parentKey, snapshot, currentReference, onOpen, requestTransfer, editing, beginEditing,
-  finishEditing, onRenamed, store, cutPaths,
+  finishEditing, onRenamed, store, cutPaths, gitStatus,
 }: {
   entry: DirectoryEntry;
   depth: number;
@@ -82,6 +106,7 @@ function EntryRow({
   onRenamed?: ((documents: readonly RenamedDocument[]) => void) | undefined;
   store: WorkspaceStore;
   cutPaths: ReadonlySet<string> | null;
+  gitStatus?: ReadonlyMap<string, string> | undefined;
 }) {
   const expandable = entry.kind === 'directory';
   const expanded = expandable && snapshot.expanded[entry.ref.relativePath] === true;
@@ -89,6 +114,7 @@ function EntryRow({
     && currentReference.relativePath === entry.ref.relativePath;
   const selected = snapshot.selectedPaths.includes(entry.ref.relativePath);
   const cut = cutPaths?.has(`${entry.ref.grantId}\0${entry.ref.relativePath}`) === true;
+  const gitColor = gitColorForPath(gitStatus, entry.ref.grantId, entry.ref.relativePath);
   const renaming = editing?.mode === 'rename'
     && editing.entry?.ref.relativePath === entry.ref.relativePath;
   const transferable = !['junction', 'symlink'].includes(entry.kind);
@@ -239,6 +265,8 @@ function EntryRow({
       data-entry-drop-path={expandable ? entry.ref.relativePath : undefined}
       data-entry-drop-kind={expandable ? entry.kind : undefined}
       data-entry-drop-name={expandable ? snapshot.root?.displayPath ?? snapshot.root?.displayName ?? entry.name : undefined}
+      data-git-color={gitColor ?? undefined}
+      aria-description={gitColor ? `Git 状态：${gitColorDescriptions[gitColor] ?? gitColor}` : undefined}
       style={{ '--tree-depth': depth } as CSSProperties}
       onPointerDown={event => {
         if (!transferable || renaming) return;
@@ -266,7 +294,7 @@ function EntryRow({
     >
       <span className={`tree-chevron ${expandable ? '' : 'tree-chevron-empty'}`} aria-hidden="true">{expanded ? '▾' : '▸'}</span>
       <span className="tree-icon"><EntryIcon entry={entry} expanded={expanded} /></span>
-      <span className="tree-name">{entry.name}</span>
+      <span className="tree-name" title={gitColor ? `Git 状态：${gitColorDescriptions[gitColor] ?? gitColor}` : undefined}>{entry.name}</span>
       {entry.isReadOnly && <span className="tree-badge">只读</span>}
       {(entry.kind === 'junction' || entry.kind === 'symlink') && <span className="tree-badge">链接</span>}
     </button>}
@@ -284,13 +312,14 @@ function EntryRow({
       finishEditing={finishEditing}
       store={store}
       cutPaths={cutPaths}
+      gitStatus={gitStatus}
     />}
   </>;
 }
 
 function DirectoryContents({
   reference, depth, parentKey, snapshot, currentReference, onOpen, requestTransfer, editing, beginEditing,
-  finishEditing, onRenamed, store, cutPaths,
+  finishEditing, onRenamed, store, cutPaths, gitStatus,
 }: DirectoryContentsProps) {
   const record = snapshot.records[reference.relativePath];
   const creating = editing && editing.mode !== 'rename'
@@ -317,6 +346,7 @@ function DirectoryContents({
         finishEditing={finishEditing}
         store={store}
         cutPaths={cutPaths}
+        gitStatus={gitStatus}
       />
     </div>)}
     {creating && record.loaded && !record.loading && !record.error && <EntryInput
@@ -346,7 +376,7 @@ function DirectoryContents({
 }
 
 export function Explorer({ currentReference, autoLocate = false, onOpen, onOpenInNewWindow, onCompare, onRenamed, onTrash, onOpenMany, onCompareMany, onCopyPaths, onFavorite, onNotice, onReveal, onNewText, onChooseFile, onChooseFolder, onManageWorkspace, openEditors,
-  mutationBlocked = false, store = workspace }: ExplorerProps) {
+  mutationBlocked = false, gitStatus, store = workspace }: ExplorerProps) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [editing, setEditing] = useState<EditingEntry | null>(null);
   const [focusPath, setFocusPath] = useState<string | null>(null);
@@ -710,6 +740,7 @@ export function Explorer({ currentReference, autoLocate = false, onOpen, onOpenI
           finishEditing={finishEditing}
           store={store}
           cutPaths={cutPaths}
+          gitStatus={gitStatus}
         />
       </div>
     </>}

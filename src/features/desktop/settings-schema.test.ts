@@ -27,6 +27,15 @@ it('keeps explorer auto locate off by default and disallows workspace opt-in', (
   expect(mergeSettings({ explorerAutoLocate: true }).settings.explorerAutoLocate).toBe(true);
 });
 
+it('keeps the git executable path empty by default and validates path text', () => {
+  expect(defaultSettings.gitExecutable).toBe('');
+  expect(isSettingValue('gitExecutable', '')).toBe(true);
+  expect(isSettingValue('gitExecutable', 'C:\\Program Files\\Git\\cmd\\git.exe')).toBe(true);
+  expect(isSettingValue('gitExecutable', ' git.exe ')).toBe(false);
+  expect(isSettingValue('gitExecutable', 'git\n.exe')).toBe(false);
+  expect(isSettingValue('gitExecutable', 'x'.repeat(1025))).toBe(false);
+});
+
 it('invalid values fall back by layer while unknown and invalid fields remain exportable', () => {
   const raw = { fontSize: -4, theme: 'future', tabSize: 2, future: { a: true } };
   const result = mergeSettings(raw, { tabSize: 3 }, { lineHeight: 999 });

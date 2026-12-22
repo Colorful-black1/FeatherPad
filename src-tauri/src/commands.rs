@@ -26,12 +26,14 @@ pub mod encoding;
 pub mod export;
 pub mod external;
 pub mod file_ops;
+pub mod git;
 pub mod integration;
 pub mod replacement;
 pub mod save;
 pub mod save_as;
 pub mod search;
 pub mod settings;
+pub mod terminal;
 
 type SharedFiles = Arc<Mutex<FileService>>;
 

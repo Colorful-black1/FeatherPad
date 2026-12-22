@@ -5,6 +5,7 @@ import { loadSidebarWidth, saveSidebarWidth, sidebarDefaultWidth, sidebarMaxWidt
 interface ShellProps {
   children: ReactNode;
   sidebar: ReactNode;
+  bottomPanel?: ReactNode;
   status: ReactNode;
   headerActions?: ReactNode;
   windowControls?: ReactNode;
@@ -20,7 +21,7 @@ interface ShellProps {
   themeShortcut?: string | undefined;
 }
 
-export function Shell({ children, sidebar, status, headerActions, windowControls, menus, railActions, sidebarOpen, dark, onToggleSidebar, onSelectExplorer, explorerSelected = true, onToggleTheme, sidebarShortcut, themeShortcut }: ShellProps) {
+export function Shell({ children, sidebar, bottomPanel, status, headerActions, windowControls, menus, railActions, sidebarOpen, dark, onToggleSidebar, onSelectExplorer, explorerSelected = true, onToggleTheme, sidebarShortcut, themeShortcut }: ShellProps) {
   const root = useRef<HTMLDivElement>(null);
   const sidebarToggle = useRef<HTMLButtonElement>(null);
   const memory = useRef<FocusMemory>(new WeakMap());
@@ -30,9 +31,15 @@ export function Shell({ children, sidebar, status, headerActions, windowControls
   const [sidebarWidth, setSidebarWidth] = useState(sidebarPreference.value);
   const [maximumWidth, setMaximumWidth] = useState(sidebarMaxWidth);
   const [layoutWarning, setLayoutWarning] = useState(sidebarPreference.warning);
+  const [bottomHeight, setBottomHeight] = useState(240);
+  const [workspaceHeight, setWorkspaceHeight] = useState(() => window.innerHeight);
   const sidebarElement = useRef<HTMLElement>(null);
+  const workspaceElement = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointerId: number; startX: number; startWidth: number; width: number } | null>(null);
+  const bottomDrag = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null);
   const visibleWidth = Math.min(sidebarWidth, maximumWidth);
+  const minBottomHeight = 120;
+  const maximumBottomHeight = Math.max(minBottomHeight, workspaceHeight - 144);
   useLayoutEffect(() => {
     const body = root.current?.querySelector<HTMLElement>('.app-body');
     if (!body) return;
@@ -40,6 +47,9 @@ export function Shell({ children, sidebar, status, headerActions, windowControls
       const rail = body.querySelector<HTMLElement>('.activity-rail')?.clientWidth ?? 48;
       const remaining = window.matchMedia('(max-width: 1099px)').matches ? 16 : 360;
       setMaximumWidth(Math.max(sidebarMinWidth, Math.min(sidebarMaxWidth, body.clientWidth - rail - remaining)));
+      const workspace = workspaceElement.current?.clientHeight ?? body.clientHeight;
+      setWorkspaceHeight(workspace);
+      setBottomHeight(current => Math.max(minBottomHeight, Math.min(current, Math.max(minBottomHeight, workspace - 144))));
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -111,58 +121,96 @@ export function Shell({ children, sidebar, status, headerActions, windowControls
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z" /></svg>
           </button>
         </nav>
-        {sidebarOpen && <>
-          <button className="sidebar-scrim" aria-label="关闭资源管理器" onClick={closeSidebar} />
-          <aside ref={sidebarElement} id="explorer" className="sidebar" aria-label="资源管理器">
-            <div className="sidebar-content">
-              {layoutWarning && <p className="sidebar-empty" role="status">{layoutWarning}</p>}
-              {sidebar}
-            </div>
-            <div className="sidebar-divider" role="separator" tabIndex={0}
-              aria-label="调整侧栏宽度" aria-controls="explorer" aria-orientation="vertical"
-              aria-valuemin={sidebarMinWidth} aria-valuemax={maximumWidth} aria-valuenow={visibleWidth}
-              aria-valuetext={`${visibleWidth} 像素`} title="拖动调整宽度，双击恢复默认；方向键也可调整"
-              onDoubleClick={() => { setSidebarWidth(sidebarDefaultWidth); rememberWidth(sidebarDefaultWidth); }}
+        <div ref={workspaceElement} className="app-workspace"
+          style={bottomPanel ? { '--terminal-height': `${bottomHeight}px` } as CSSProperties : undefined}>
+          <div className="app-workspace-main">
+            {sidebarOpen && <>
+              <button className="sidebar-scrim" aria-label="关闭资源管理器" onClick={closeSidebar} />
+              <aside ref={sidebarElement} id="explorer" className="sidebar" aria-label="资源管理器">
+                <div className="sidebar-content">
+                  {layoutWarning && <p className="sidebar-empty" role="status">{layoutWarning}</p>}
+                  {sidebar}
+                </div>
+                <div className="sidebar-divider" role="separator" tabIndex={0}
+                  aria-label="调整侧栏宽度" aria-controls="explorer" aria-orientation="vertical"
+                  aria-valuemin={sidebarMinWidth} aria-valuemax={maximumWidth} aria-valuenow={visibleWidth}
+                  aria-valuetext={`${visibleWidth} 像素`} title="拖动调整宽度，双击恢复默认；方向键也可调整"
+                  onDoubleClick={() => { setSidebarWidth(sidebarDefaultWidth); rememberWidth(sidebarDefaultWidth); }}
+                  onKeyDown={event => {
+                    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                    event.preventDefault();
+                    const width = event.key === 'Home' ? sidebarMinWidth : event.key === 'End' ? maximumWidth
+                      : Math.max(sidebarMinWidth, Math.min(maximumWidth, visibleWidth + (event.key === 'ArrowLeft' ? -16 : 16)));
+                    setSidebarWidth(width); rememberWidth(width);
+                  }}
+                  onPointerDown={event => {
+                    if (event.button !== 0 || !event.isPrimary) return;
+                    event.preventDefault();
+                    drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: visibleWidth, width: visibleWidth };
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                  }}
+                  onPointerMove={event => {
+                    const sidebar = sidebarElement.current;
+                    if (!sidebar || drag.current?.pointerId !== event.pointerId) return;
+                    const bounds = sidebar.getBoundingClientRect();
+                    const scale = bounds.width / sidebar.offsetWidth;
+                    const width = Math.round(drag.current.startWidth + (event.clientX - drag.current.startX) / scale);
+                    const next = Math.max(sidebarMinWidth, Math.min(maximumWidth, width));
+                    drag.current.width = next;
+                    setSidebarWidth(next);
+                  }}
+                  onPointerUp={event => {
+                    if (drag.current?.pointerId !== event.pointerId) return;
+                    rememberWidth(drag.current.width);
+                    drag.current = null;
+                    event.currentTarget.releasePointerCapture(event.pointerId);
+                  }}
+                  onPointerCancel={() => {
+                    if (drag.current) setSidebarWidth(drag.current.startWidth);
+                    drag.current = null;
+                  }}
+                  onLostPointerCapture={() => {
+                    if (drag.current) setSidebarWidth(drag.current.startWidth);
+                    drag.current = null;
+                  }} />
+              </aside>
+            </>}
+            <main id="editor-area" className="editor-area" aria-label="文档" aria-describedby="shell-keyboard-help">{children}</main>
+          </div>
+          {bottomPanel && <>
+            <div className="bottom-panel-resizer" role="separator" tabIndex={0}
+              aria-label="调整终端高度" aria-orientation="horizontal"
+              aria-valuemin={minBottomHeight} aria-valuemax={maximumBottomHeight} aria-valuenow={bottomHeight}
+              aria-valuetext={`${bottomHeight} 像素`} title="上下拖动调整终端高度；方向键也可调整"
               onKeyDown={event => {
-                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
                 event.preventDefault();
-                const width = event.key === 'Home' ? sidebarMinWidth : event.key === 'End' ? maximumWidth
-                  : Math.max(sidebarMinWidth, Math.min(maximumWidth, visibleWidth + (event.key === 'ArrowLeft' ? -16 : 16)));
-                setSidebarWidth(width); rememberWidth(width);
+                const next = event.key === 'ArrowUp' ? bottomHeight + 16
+                  : event.key === 'ArrowDown' ? bottomHeight - 16
+                    : event.key === 'Home' ? minBottomHeight : maximumBottomHeight;
+                setBottomHeight(Math.max(minBottomHeight, Math.min(maximumBottomHeight, next)));
               }}
               onPointerDown={event => {
                 if (event.button !== 0 || !event.isPrimary) return;
                 event.preventDefault();
-                drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: visibleWidth, width: visibleWidth };
+                bottomDrag.current = { pointerId: event.pointerId, startY: event.clientY, startHeight: bottomHeight };
                 event.currentTarget.setPointerCapture(event.pointerId);
               }}
               onPointerMove={event => {
-                const sidebar = sidebarElement.current;
-                if (!sidebar || drag.current?.pointerId !== event.pointerId) return;
-                const bounds = sidebar.getBoundingClientRect();
-                const scale = bounds.width / sidebar.offsetWidth;
-                const width = Math.round(drag.current.startWidth + (event.clientX - drag.current.startX) / scale);
-                const next = Math.max(sidebarMinWidth, Math.min(maximumWidth, width));
-                drag.current.width = next;
-                setSidebarWidth(next);
+                if (bottomDrag.current?.pointerId !== event.pointerId) return;
+                const next = bottomDrag.current.startHeight + (bottomDrag.current.startY - event.clientY);
+                setBottomHeight(Math.max(minBottomHeight, Math.min(maximumBottomHeight, Math.round(next))));
               }}
               onPointerUp={event => {
-                if (drag.current?.pointerId !== event.pointerId) return;
-                rememberWidth(drag.current.width);
-                drag.current = null;
+                if (bottomDrag.current?.pointerId !== event.pointerId) return;
+                bottomDrag.current = null;
                 event.currentTarget.releasePointerCapture(event.pointerId);
               }}
-              onPointerCancel={() => {
-                if (drag.current) setSidebarWidth(drag.current.startWidth);
-                drag.current = null;
-              }}
-              onLostPointerCapture={() => {
-                if (drag.current) setSidebarWidth(drag.current.startWidth);
-                drag.current = null;
-              }} />
-          </aside>
-        </>}
-        <main id="editor-area" className="editor-area" aria-label="文档" aria-describedby="shell-keyboard-help">{children}</main>
+              onPointerCancel={() => { bottomDrag.current = null; }}
+              onLostPointerCapture={() => { bottomDrag.current = null; }} />
+            {bottomPanel}
+          </>}
+        </div>
       </div>
       <footer className="statusbar" role="status" aria-label="应用状态" aria-live="polite" aria-atomic="false" aria-relevant="text" tabIndex={-1}>{status}</footer>
     </div>

@@ -10,7 +10,7 @@
 |---|---|---|
 | 磁盘文本 → 编辑/预览 | 脚本HTML、超长单行、递归结构耗尽资源 | 纯文本编辑；预览禁脚本/远端加载；尺寸和时间预算 |
 | Markdown链接 → 本地资源 | `../`、编码绕过、junction跨出目录读取敏感文件 | 后端 canonicalize 后检查 grant；不将任意路径暴露给 asset URL |
-| Web UI → Rust | 伪造任意路径、删除/执行命令 | opaque grants、参数schema、最小Tauri capability，禁任意shell |
+| Web UI → Rust | 伪造任意路径、删除/执行命令 | opaque grants、参数schema、最小Tauri capability；除用户主动打开的本地终端外禁任意shell；终端会话绑定窗口并限制工作目录为授权根 |
 | 用户文件 → 保存 | 竞态覆盖、编码损坏、写盘中断 | revision检查、串行save、安全替换、恢复快照、错误可见 |
 | 目录 → 扫描 | junction循环、巨量文件、权限错误 | 默认不跟随reparse point、有界遍历、取消、逐项错误 |
 | 依赖 → 开发/发行 | 恶意install script、包名拼错 | 锁文件、精确脚本allowlist、审查来源、审计 |

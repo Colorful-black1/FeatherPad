@@ -14,7 +14,7 @@ const groupNames: Record<SettingGroup, string> = { appearance: '外观', editor:
 function readableValue(value: Settings[keyof Settings]) {
   if (typeof value === 'boolean') return value ? '开启' : '关闭';
   const names: Record<string, string> = { system: '跟随系统', light: '浅色', dark: '深色', none: '关闭', current: '仅当前行', all: '全部可见' };
-  return typeof value === 'string' ? names[value] ?? value : String(value);
+  return typeof value === 'string' ? names[value] ?? (value || '（空）') : String(value);
 }
 
 function SettingField({ definition, value, error, fontFamilies, onChange }: {
@@ -44,7 +44,7 @@ function SettingField({ definition, value, error, fontFamilies, onChange }: {
     aria-label={definition.label} defaultValue={String(value)} type={numeric ? 'number' : 'text'}
     min={numeric ? definition.key === 'fontSize' ? 8 : 1.2 : undefined}
     max={numeric ? definition.key === 'fontSize' ? 40 : 2.5 : undefined}
-    step={numeric ? definition.key === 'fontSize' ? 1 : 0.05 : undefined} required maxLength={128}
+    step={numeric ? definition.key === 'fontSize' ? 1 : 0.05 : undefined} required maxLength={definition.kind === 'text' ? 1024 : 128}
     onChange={event => onChange(numeric ? Number(event.currentTarget.value) : event.currentTarget.value)} />;
 }
 

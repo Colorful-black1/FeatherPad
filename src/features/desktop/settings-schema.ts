@@ -25,13 +25,14 @@ export interface Settings {
   recentHistoryEnabled: boolean;
   globalLaunchEnabled: boolean;
   globalLaunchShortcut: string;
+  gitExecutable: string;
 }
 export type SettingKey = keyof Settings;
 export type SettingSource = 'default' | 'user' | 'workspace' | 'session';
 export type SettingGroup = 'appearance' | 'editor' | 'privacy';
 export interface SettingDefinition {
   key: SettingKey; label: string; keywords: string; group: SettingGroup;
-  kind: 'theme' | 'font' | 'number' | 'tab' | 'whitespace' | 'boolean' | 'shortcut';
+  kind: 'theme' | 'font' | 'number' | 'tab' | 'whitespace' | 'boolean' | 'shortcut' | 'text';
   description?: string;
 }
 export interface SettingsDiagnostic { key: string; source: SettingSource; message: string }
@@ -41,6 +42,7 @@ export const defaultSettings: Readonly<Settings> = Object.freeze({
   tabSize: 4, insertSpaces: true, wordWrap: true, lineNumbers: true, highlightActiveLine: true,
   whitespaceMode: 'none', folding: true, markdownAllowHtml: false, explorerAutoLocate: false,
   recentHistoryEnabled: true, autoSave: false, globalLaunchEnabled: false, globalLaunchShortcut: 'Ctrl+Shift+Space',
+  gitExecutable: '',
 });
 export const settingDefinitions: readonly SettingDefinition[] = [
   { key: 'markdownAllowHtml', label: '允许受限 Markdown HTML', keywords: 'markdown html preview 清洗 安全 阅读', group: 'editor', kind: 'boolean',
@@ -66,6 +68,8 @@ export const settingDefinitions: readonly SettingDefinition[] = [
     description: '默认关闭。仅用于显示并聚焦轻羽窗口，不把普通应用快捷键注册为全局键；保存后生效。' },
   { key: 'globalLaunchShortcut', label: '全局唤起快捷键', keywords: 'privacy shortcut global activation show focus 全局 快捷键 唤起 窗口', group: 'privacy', kind: 'shortcut',
     description: '例如 Ctrl+Shift+Space。注册失败或与其他应用冲突时会在应用内显示原因。' },
+  { key: 'gitExecutable', label: 'Git 可执行文件', keywords: 'git executable path 源代码管理 版本控制 状态颜色 路径 git.exe', group: 'editor', kind: 'text',
+    description: '留空时自动在 PATH 和常见安装位置查找 Git；也可填写 git.exe 的绝对路径。仅用于读取文件状态颜色。' },
 ];
 export const workspaceSettingKeys = new Set<SettingKey>(['tabSize', 'insertSpaces', 'wordWrap', 'lineNumbers',
   'highlightActiveLine', 'whitespaceMode', 'folding']);
@@ -83,6 +87,8 @@ export function isSettingValue<K extends SettingKey>(key: K, value: unknown): va
     case 'whitespaceMode': return value === 'none' || value === 'current' || value === 'all';
     case 'globalLaunchShortcut': return typeof value === 'string' && normalizeShortcut(value) === value
       && shortcutRestriction(value) === null;
+    case 'gitExecutable': return typeof value === 'string' && value.length <= 1024 && value.trim() === value
+      && !Array.from(value).some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
     default: return typeof value === 'boolean';
   }
 }

@@ -18,6 +18,7 @@ pub mod services {
     pub mod file_ops;
     pub mod files;
     pub mod fonts;
+    pub mod git;
     pub mod grants;
     pub mod identity;
     pub mod images;
@@ -38,6 +39,7 @@ pub mod services {
     pub mod storage_budget;
     pub mod stream_snapshot;
     pub mod targets;
+    pub mod terminal;
     pub mod text;
     pub mod text_preview;
     pub mod trash;
@@ -151,6 +153,9 @@ pub fn run() {
             services::search::SearchCoordinator::default(),
         ))
         .manage(global_shortcut::GlobalShortcutState::default())
+        .manage(std::sync::Arc::new(std::sync::Mutex::new(
+            services::terminal::TerminalService::default(),
+        )))
         .manage(commands::export::PdfCoordinator::default())
         .manage(desktop)
         .setup(|app| {
@@ -169,6 +174,7 @@ pub fn run() {
                 commands::workspace::handle_native_drop(window.app_handle(), window.label(), paths.clone());
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                commands::terminal::close_window_sessions(window.app_handle(), window.label());
                 let desktop = window
                     .app_handle()
                     .state::<std::sync::Arc<services::windows::DesktopCoordinator>>()
@@ -244,6 +250,11 @@ pub fn run() {
             commands::settings::save_settings,
             commands::settings::load_workspace_settings,
             commands::settings::list_font_families,
+            commands::git::git_status,
+            commands::terminal::terminal_open,
+            commands::terminal::terminal_write,
+            commands::terminal::terminal_resize,
+            commands::terminal::terminal_close,
             commands::external::get_disk_snapshot,
             commands::external::reload_document,
             commands::external::start_watch,
